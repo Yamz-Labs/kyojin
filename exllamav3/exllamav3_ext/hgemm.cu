@@ -129,7 +129,13 @@ to the untuned path.
 #include <string>
 #include <mutex>
 #include <cstdio>
+#ifdef _WIN32
+#include <direct.h>
+#define DTUNE_MKDIR(p) _mkdir(p)        // UCRT has no 2-argument POSIX mkdir
+#else
 #include <sys/stat.h>
+#define DTUNE_MKDIR(p) mkdir(p, 0755)
+#endif
 
 namespace dtune
 {
@@ -154,14 +160,24 @@ static bool enabled()
 // every chunk length in the class
 static int m_class(int m) { return ((m + 255) / 256) * 256; }
 
+// HOME, else USERPROFILE (Windows only), else "/tmp": the same rule as home_dir() in util/tune_cache.py, which the Python
+// writers of this file use (model/dense_warmup.py, util/tune_cache.py), so all of them agree on one path
+static std::string home_dir()
+{
+    const char* h = getenv("HOME");
+    #ifdef _WIN32
+    if (!h) h = getenv("USERPROFILE");
+    #endif
+    return h ? h : "/tmp";
+}
+
 static std::string cache_path()
 {
     const char* p = getenv("EXL3_DENSE_GEMM_TUNE_FILE");
     if (p && *p) return p;
-    const char* h = getenv("HOME");
-    std::string d = std::string(h ? h : "/tmp") + "/.cache/exllamav3";
-    mkdir((std::string(h ? h : "/tmp") + "/.cache").c_str(), 0755);
-    mkdir(d.c_str(), 0755);
+    std::string d = home_dir() + "/.cache/exllamav3";
+    DTUNE_MKDIR((home_dir() + "/.cache").c_str());
+    DTUNE_MKDIR(d.c_str());
     return d + "/dense_gemm_tune.txt";
 }
 
