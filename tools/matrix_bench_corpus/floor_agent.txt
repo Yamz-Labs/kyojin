@@ -1,0 +1,2245 @@
+# kyojin_core/engine/ngram_hash.py
+def engram_peek_ids(state: Any, chunks: Any, hp: dict[str, Any]) -> list[np.ndarray]:
+    """Row ids of each upcoming token chunk, in order, for a read-ahead: `state` is read, never advanced."""
+    tmp = {k: state[k] for k in ("toks", "tokens", "_tm_np", "_tm_id") if k in state} if state else {}
+    kw = {k: hp[k] for k in ENGRAM_HP}
+    return [engram_compute_ids(ch, tmp, **kw)[0] for ch in chunks]
+
+# kyojin_core/server/tok_dir.py
+def gguf_tokenizer_dir(gguf: str, cache: str | None = None) -> str:
+    """the cached directory with tokenizer.json, tokenizer_config.json, generation_config.json (and chat_template.jinja) built from the GGUF metadata"""
+    from kyojin_core.ext.mlx import foreign_gguf as GF
+    from kyojin_core.weights.ids import gguf_arch as FN
+    src = os.path.realpath(gguf)
+    st = os.stat(src)
+    key = hashlib.sha1(f"{_VERSION}|{src}|{st.st_size}|{st.st_mtime_ns}".encode()).hexdigest()[:16]
+    root = cache or _CACHE
+    out = os.path.join(root, f"{os.path.basename(src)[:-5]}-{key}")
+    if os.path.isfile(os.path.join(out, "tokenizer.json")):
+        return out
+    os.makedirs(root, exist_ok=True)
+    tmp = tempfile.mkdtemp(prefix=".build-", dir=root)
+    try:
+        g = GF.GgufFile(src)
+        try:
+            FN.write_gguf_tokenizer(g.kv, tmp)
+            with open(os.path.join(tmp, MARK), "w") as fh:
+                fh.write(src + "\n")
+            tpl = g.kv.get("tokenizer.chat_template")
+            if tpl:
+                with open(os.path.join(tmp, "chat_template.jinja"), "w", encoding="utf-8") as fh:
+                    fh.write(str(tpl))
+        finally:
+            g.close()
+        try:
+            os.rename(tmp, out)
+        except OSError:
+            if not os.path.isfile(os.path.join(out, "tokenizer.json")):       # another start built it first: theirs is the same build
+                raise
+            shutil.rmtree(tmp, ignore_errors=True)
+    except Exception:
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise
+    return out
+
+# kyojin_core/server/anthropic_routes.py
+def _effort(body: dict, app) -> str | None:
+    """output_config.effort, else the thinking budget; None (adaptive thinking, a level this server does not know) = the server's own default"""
+    thinking = body.get("thinking") if isinstance(body.get("thinking"), dict) else {}
+    if thinking.get("type") == "disabled":
+        return "none"
+    level = body["output_config"].get("effort") if isinstance(body.get("output_config"), dict) else None
+    level = level.strip().lower() if isinstance(level, str) else None
+    if level not in LEVELS:
+        if thinking.get("type") != "enabled":
+            return None
+        budget = thinking.get("budget_tokens")
+        budget = budget if isinstance(budget, (int, float)) else 0
+        level = "high" if budget >= 8192 else ("medium" if budget >= 2048 else "low")
+    return level if app is None else fit_effort(app.family, level)
+
+# kyojin_core/engine/warm_idle.py
+class IdleWarm:
+    def __init__(self, log=print):
+        self.log, self.jobs, self.gen = log, collections.deque(), None
+        self.opened = None                                      # when the port opened
+        self.pieces, self.spent, self.longest, self.wait = 0, 0.0, (0.0, ""), 0.0
+
+    def add(self, name: str, make) -> None:
+        self.jobs.append((name, make))
+
+    def clear(self) -> None:
+        self.pause()
+        self.jobs.clear()
+
+    def due(self, idle_s: float) -> bool:
+        return bool(self.jobs) and self.opened is not None and min(idle_s, time.perf_counter() - self.opened) >= QUIET_S
+
+    def step(self) -> None:
+        """one piece of the first job; a job that fails is dropped, never the server"""
+        name, make = self.jobs[0]
+        t0, done = time.perf_counter(), False
+        try:
+            if self.gen is None:
+                self.gen = make()
+            done = next(self.gen, self) is self
+        except Exception as exc:                                       # noqa: BLE001
+            self.log(f"idle warm-up: {name} skipped: {exc_summary(exc, 160)}")
+            done = True
+        if done:
+            self.gen = None
+            self.jobs.popleft()
+        dt = time.perf_counter() - t0
+        self.pieces, self.spent, self.longest = self.pieces + 1, self.spent + dt, max(self.longest, (dt, name))
+        if not self.jobs:
+            self.log(f"idle warm-up done: {self.pieces} pieces, {self.spent:.1f}s, longest {self.longest[0] * 1e3:.0f} ms ({self.longest[1]}), "
+                     f"longest wait of a request {self.wait * 1e3:.0f} ms")
+
+    def pause(self, since: float | None = None) -> None:
+        """work arrived (`since` = when its request was queued): the job in flight puts back what it holds"""
+        gen, self.gen = self.gen, None
+        if gen is not None:
+            try:
+                gen.close()
+            except Exception as exc:                                   # noqa: BLE001
+                self.log(f"idle warm-up: {self.jobs[0][0]} not closed: {exc_summary(exc, 160)}")
+        if since is not None and gen is not None:
+            self.wait = max(self.wait, time.perf_counter() - since)
+
+    def status(self) -> dict:
+        return {"jobs_left": len(self.jobs), "pieces": self.pieces, "longest_ms": round(self.longest[0] * 1e3, 1), "longest_wait_ms": round(self.wait * 1e3, 1)}
+
+# kyojin_core/engine/kv_disk.py
+@functools.lru_cache(maxsize=4)
+def _sources_hash(root: str | None = None) -> str:
+    root = root or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # the kyojin_core package
+    h = hashlib.sha256()
+    for d, dirs, files in os.walk(root):
+        dirs[:] = sorted(x for x in dirs if x != "__pycache__")
+        for f in sorted(files):
+            if f.endswith(_SRC_SUFFIXES):
+                p = os.path.join(d, f)
+                h.update(os.path.relpath(p, root).encode() + b"\0")
+                with open(p, "rb") as fh:
+                    h.update(fh.read())
+    return h.hexdigest()[:16]
+
+# kyojin_core/engine/exl3_state.py
+def capture_scratch(flat: dict, capture: dict, kept: list, key: str, need: int, capturing: bool, make, size):
+    """a shared scratch of `need` elements. A captured graph writes its buffer on every replay, so it is never freed under it (the one eager
+    buffer was: an MTP draft graph at 40 MoE rows kept writing into the freed block, a CudaGroup pointer table later allocated there -> illegal
+    address in exl3_mgemm): capture calls have their own buffer, grown x2 with the outgrown ones `kept`; eager ones free on growth"""
+    return grown(capture if capturing else flat, key, need, make, size=size, factor=2 if capturing else 1, kept=kept if capturing else None)
+
+# kyojin_core/engine/runtime_iface.py
+def accel_free_bytes(device: Any = None) -> int | None:
+    """Free accelerator device memory in bytes, or None if no accelerator runtime reports it."""
+    for rt in _all_runtimes():
+        try:
+            free = rt.accel_free_bytes(device)
+            if free is not None:
+                return int(free)
+        except Exception:                                              # noqa: BLE001
+            continue
+    return None
+
+# kyojin_core/engine/verify_ahead.py
+def take(st, ids, all_rows: bool, argmax: bool):
+    """the outputs of the prepared pass of `ids` (its states are now the sequence's), None = there is none"""
+    if not st.ahead:
+        return None
+    ok = all_rows and argmax and isinstance(ids, list)
+    a = next((x for x in st.ahead if x.n == st.n and x.states is st.ex.state and x.ids == ids), None) if ok else None
+    if a is None:
+        drop(st)
+        return None
+    st.ahead = ()
+    if a.put is not None:
+        a.put()
+    st._capsig_c = None                                      # a wider pass prepared after this one may have grown the buffers
+    st.n += a.rows
+    return a.out
+
+# kyojin_core/engine/startup.py
+def room_for_states(free: int | None, held: int, budget: int | None, active: int | None, planned: bool, copy: int) -> tuple:
+    """-> (room, snap_pool, room_states): the bytes left after the weights for the sequence states: what is free minus what is held back (allocator cache,
+    prefill piece, margin, row cache), never past min(wired limit, RAM) with the weights counted, minus the prefix-snapshot pool a planned context leaves
+    room for and the verify copy of the buffers a snapshot still references (None: free memory unknown)"""
+    room = cap_room(None if free is None else int(free) - held, budget, (active or 0) + held)
+    pool = snap_pool(room) if planned else 0
+    return room, pool, None if room is None else room - pool - copy
+
+# kyojin_core/server/chat_defaults.py
+def add_args(ap) -> None:
+    ap.add_argument("--default-reasoning-effort", default=None, metavar="EFFORT",
+                    help="reasoning effort when a request sets none (the family's names: low / medium / high / max / none ..., ds41 also 1..100); default: medium when the template reads reasoning_effort; 'unset' = the template's own default")
+    ap.add_argument("--no-thinking", action="store_true", help="thinking off unless a request turns it on")
+
+# kyojin_core/engine/request.py
+class Handle:
+    """What the HTTP thread holds for one request (kyojin_core.server.api.Handle), for every engine: `engine` only needs wake().
+    relayed: the events go through relay() (an engine with its own thread); else send() puts them at once (an engine stepped by its caller)."""
+
+    def __init__(self, engine, relayed: bool = False):
+        self._relay = relay() if relayed else None          # chosen once: the events of a request stay in order
+        self.events: queue.Queue = queue.Queue()        # ("tok", id) per token, then ("done", reason, stats)
+        self.cancelled = threading.Event()
+        self._engine = engine
+        self.session: "Session | None" = None
+        self.shown: bool | None = None                  # False = a stream whose tokens gave its client nothing to read yet; None = nobody reads along
+        self.read = 0                                   # tokens that stream went through
+
+    def nothing_shown(self, sent: int) -> bool:
+        """a stream went through its `sent` tokens and its client has nothing to read yet: they open the reply's format ([THINK], a message header)"""
+        end = time.perf_counter() + SHOW_WAIT_S
+        while self.shown is False and self.read < sent and time.perf_counter() < end:
+            time.sleep(1e-4)
+        return self.shown is False
+
+    def send(self, ev: tuple) -> None:
+        if self._relay is None:
+            self.events.put(ev)
+        else:
+            self._relay.put((self.events, ev))
+
+    def cancel(self) -> None:
+        self.cancelled.set()
+        self._engine.wake()
+
+# kyojin_core/server/env_scope.py
+def notice(backend: str, env=None, framework: str = "torch", kind: str | None = None) -> str | None:
+    """one load line for a `framework` backend of `kind` naming the variables it ignores, per engine that reads them; None when none is set"""
+    env = os.environ if env is None else env
+    parts = []
+    for _, (label, only) in sorted(_foreign(framework, kind).items()):
+        if (names := sorted(k for k in only if k in env)):
+            parts.append(f"({label} only): " + ", ".join(f"{k}={env[k]}" for k in names))
+    return f"[kyojin] ignored on {backend} " + "; ".join(parts) if parts else None
+
+# kyojin_core/server/graceful.py
+def graceful_stop(srv, app, eng, log=print) -> None:
+    """steps 1-4 above (serve_forever has returned)"""
+    t0 = time.time()
+    app.draining = True
+    try:
+        n = in_flight(app)
+        if n:
+            log(f"[kyojin] stopping: {n} reply(ies) in flight, waiting up to {GRACE_S:.0f}s")
+            end = t0 + GRACE_S
+            while in_flight(app) and time.time() < end:
+                time.sleep(0.05)
+            if in_flight(app):
+                log(f"[kyojin] stopping: {in_flight(app)} reply(ies) still running after the grace; they end now")
+    except KeyboardInterrupt:
+        log("[kyojin] second stop signal: no more waiting for the replies in flight")
+    old = {s: signal.getsignal(s) for s in (signal.SIGTERM, signal.SIGINT)} if threading.current_thread() is threading.main_thread() else {}
+    for s in old:
+        signal.signal(s, signal.SIG_IGN)                               # the checkpoint flush below is bounded (kv_disk.CLOSE_S): never torn by a repeat signal
+    try:
+        eng.stop()
+        srv.server_close()
+    finally:
+        for s, h in old.items():
+            signal.signal(s, h)
+    log(f"[kyojin] stopped cleanly in {time.time() - t0:.1f}s")
+
+# kyojin_core/engine/moe_policy.py
+class ExpertPolicy:
+    """the routed-expert thresholds of one expert object, as class attributes (a test or an exact mode overrides them per class / instance).
+    A subclass gives `_max_pairs()` -> (MAX_PAIRS, MAX_PAIRS_BIG) of its gather kernel and `_skew_default()` (the process-wide auto-skew switch)."""
+    PF_MIN = MLX_DEFAULT.pf_min                # prefill floor: single MoeGather(max_pairs=1024) beats MoePrefill by 1.73x at K=48; prompt chunks (>=96) stay on MoePrefill
+    PF_SCALE = MLX_DEFAULT.pf_scale
+    GATHER_STEP = MLX_DEFAULT.gather_step_cap
+    AUTO_SKEW = None                           # None = follow the process-wide switch (KYOJIN_MOE_AUTO_SKEW); True/False overrides
+    AUTO_SKEW_MIN_T = MLX_DEFAULT.auto_skew_min_t            # below this T, gather stays untouched (zero overhead on decode/small verify)
+    AUTO_SKEW_UP_MAX = MLX_DEFAULT.auto_skew_up_max          # crossover U/P <= 0.53 (avg >= ~1.89 rows/active expert): prefill beats gather
+
+    @classmethod
+    def _policy_table(cls, skew: bool = True) -> MoeCostTable:
+        """skew False: neither the pigeonhole bound nor the estimate, the static rule alone"""
+        return _table(int(cls.PF_MIN), float(cls.PF_SCALE), *cls._max_pairs(), MLX_DEFAULT.hotk, MLX_DEFAULT.gm_pf_min, cls.GATHER_STEP,
+                      int(cls.AUTO_SKEW_MIN_T) if skew else 1 << 62, float(cls.AUTO_SKEW_UP_MAX), True, float(cls._share_min()))
+
+    @classmethod
+    def _share_min(cls) -> float:
+        return 0.0
+
+    @classmethod
+    def pf_rows(cls, n_expert, k):
+        return pf_rows(n_expert, k, cls._policy_table())
+
+    @classmethod
+    def gather_step(cls, k):
+        return gather_step(k, cls._policy_table())
+
+    def _auto_skew_on(self):
+        return bool(self._skew_default()) if self.AUTO_SKEW is None else bool(self.AUTO_SKEW)
+
+# kyojin_core/server/tok.py
+class Tok:
+    """tokenizers.Tokenizer with the server's surface: encode without special tokens, decode keeping them"""
+
+    def __init__(self, path):
+        from tokenizers import Tokenizer
+        self.tj = Tokenizer.from_file(os.path.join(path, "tokenizer.json"))
+
+    def encode(self, text):
+        from kyojin_core.chat.ds41_render import _Prompt, tokenize_prompt
+        if isinstance(text, _Prompt):
+            return tokenize_prompt(text, self)
+        return self.tj.encode(text, add_special_tokens=False).ids
+
+    def decode(self, ids):
+        return self.tj.decode(list(ids), skip_special_tokens=False)
+
+    def token_to_id(self, t):
+        return self.tj.token_to_id(t)
+
+    def __len__(self):
+        return self.tj.get_vocab_size()
+
+    @property
+    def all_special_ids(self):
+        """ids of the added tokens marked special (structured output never allows them inside a JSON value)"""
+        return [i for i, t in self.tj.get_added_tokens_decoder().items() if getattr(t, "special", False)]      # duck: tokenizers.AddedToken (third-party)
+
+# kyojin_core/engine/graph_decode_inputs.py
+def keep_table_on_host(table, device, runtime: str) -> bool | None:
+    """a float vocab table >= 1 GiB on a <= 25 GiB GPU stays on the HOST only when VRAM is actually tight (KYOJIN_TQ active for a long-ctx
+    fit, or free VRAM < table + 1.5 GiB: no per-step device -> host sync on short-ctx runs that fit). None: the device cannot be read."""
+    if getattr(table, "fmt", None) not in FLOAT_FORMATS:
+        return False
+    try:
+        free, total = get_runtime(runtime).mem_info(device)
+    except Exception:                                              # noqa: BLE001  (no accelerator)
+        return None
+    nb = int(getattr(table, "nbytes", 0))
+    return nb >= (1 << 30) and total <= (25 << 30) and (parse_config() is not None or free < nb + (1536 << 20))
+
+# kyojin_core/engine/kv_disk_adapters.py
+def drafter_dump(sess: dict, prefix, park: bool = False) -> dict | None:
+    """the draft head's state at the session's prompt mark n = len(prefix): its KV rows [0, n - 1) and the trunk hidden state h_{n-1} it saved
+    at the mark (PackMTPDrafter.mark_prefix), i.e. exactly what clone_from copies on a RAM hit. None when the session has no drafter, or the
+    drafter could not continue from n (no mark, rows not committed): the restore then decodes without speculation, as before."""
+    n = len(prefix)
+    dr = _session_drafter(sess)
+    if park and dr is not None and dr.park_dump is not None:
+        return dr.park_dump(list(prefix))
+    if dr is None or not dr.disk_dumpable or int(getattr(dr, "hb", 0) or 0):
+        return None
+    if not dr.can_reuse_prefix_exact(list(prefix) + [0], n) or int(dr.mv) < n - 1:
+        return None
+    qsa_tail = None
+    if "qsa" in dr.m.state:
+        qs = dr.m.state["qsa"]
+        if int(dr.mv) != n - 1 or int(qs.get("n", -1)) != n - 1:
+            qsa_tail = dr._qsa_snap_at(list(prefix) + [0], n)
+            if qsa_tail is None:
+                return None
+    nk = n - 1
+    st = {}
+    for name, sub in dr.m.state.items():
+        if name == "kv" and isinstance(sub, dict) and "kpool" not in dr.m.state:
+            sub = dict(sub)
+            for k in ("kk", "vv", "sk", "sv"):                       # [X, rows, Y]: rows [0, n - 1)
+                if is_array(sub.get(k)) and array_ndim(sub[k]) >= 2 and sub[k].shape[1] >= nk:
+                    sub[k] = sub[k][:, :nk]
+            for k in ("k", "v", "pos"):                              # append store [rows, ...]
+                if is_array(sub.get(k)) and sub[k].shape[0] >= nk:
+                    sub[k] = sub[k][:nk]
+            if "n" in sub:
+                sub["n"] = nk
+        elif name == "qsa" and isinstance(sub, dict):
+            sub = {k: v for k, v in sub.items() if not (isinstance(k, str) and k.startswith("_"))}
+            if qsa_tail is not None:
+                sub["tail_k"] = qsa_tail
+            if is_array(sub.get("blk_k")) and is_array(sub.get("tail_k")) and int(sub["tail_k"].shape[0]) > 0:
+                full = nk // int(sub["tail_k"].shape[0]) + 1
+                if int(sub["blk_k"].shape[0]) > full:
+                    sub["blk_k"] = sub["blk_k"][:full]
+            sub["n"] = nk
+        sub = _plain(sub)
+        if sub is not _DROP:
+            st[name] = sub
+    h = dr._h_at(list(prefix) + [0], n)
+    return {"state": st, "h": h.clone(), "n": n, "depth": int(dr.depth)}
+
+# kyojin_core/server/app.py
+class _Locked:
+    """a tokenizer that takes one call at a time, as structured.Vocab reads it: the lock is held for each decode, never for the whole build"""
+
+    def __init__(self, tokenizer, lock):
+        self._tk, self._lock = tokenizer, lock
+
+    def decode(self, ids):
+        with self._lock:
+            return self._tk.decode(ids)
+
+    def __getattr__(self, name):
+        return getattr(self._tk, name)
+
+# kyojin_core/server/app.py
+def timings_from(queue_s: float, ttft_s: float, total_s: float, cached: int, prompt: int, n_completion: int) -> dict:
+    """One `timings` shape on every Kyojin server: the llama.cpp keys (prompt_n, prompt_ms, prompt_per_second, predicted_n, predicted_ms,
+    predicted_per_second, cache_n) plus this server's queue_s, ttft_s and total_s."""
+    cached = max(0, min(cached, prompt))              # a reused cache can hold more than this prompt (it also held the earlier generation)
+    gen = max(total_s - ttft_s, 1e-9)
+    pre = max(ttft_s - queue_s, 1e-9)
+    return {"queue_s": round(queue_s, 4), "ttft_s": round(ttft_s, 4), "total_s": round(total_s, 4),
+            "cache_n": cached, "prompt_n": prompt - cached, "prompt_ms": round(pre * 1000, 1),
+            "prompt_per_second": round((prompt - cached) / pre, 2),
+            "predicted_n": n_completion, "predicted_ms": round(gen * 1000, 1),
+            "predicted_per_second": round(max(n_completion - 1, 0) / gen, 2)}
+
+# kyojin_core/server/fit.py
+def kv_fits(states: dict, cfg: dict, ctx: int, users=None, free=None, log=print):
+    """engine/ctx_plan.apply_gate_format's fit test on a torch runtime BEFORE the engine allocates its states (the stores read their format
+    env then): fits(fmt) -> bool / None for `ctx` tokens x `users` sequences (None: 1) under the modeled state cost (ctx_plan.fits).
+    room = free device memory - the device-bound pack bytes not yet allocated (lazy weights: weights/residency.PACK_DEVICE_BYTES minus what
+    the allocator holds) - reserve_bytes(). free: bytes (tests), else server/slots.free_bytes(); unknown -> every fits() is None (fp16 kept).
+    The context itself is still planned on the measured memory after the warm-up (ctx_plan.after_load)."""
+    from kyojin_core.engine import ctx_plan as CP
+    from kyojin_core.graph import block_exp
+    if free is None:
+        from kyojin_core.server.slots import free_bytes
+        free = free_bytes()
+    room = None
+    if free is not None:
+        from kyojin_core.weights import residency
+        held = runtime_iface.device_allocated_bytes()
+        owed = max(0, int(residency.PACK_DEVICE_BYTES or 0) - held)
+        room = remaining_bytes(free, owed, reserve_bytes())
+        c = CP.state_cost(states, cfg, "fp16", window_ctx=int(ctx))            # a torch runtime: windowed latent stores slide
+        log(f"kv fit: room {fmt_gib(room)} GB (free {fmt_gib(free)} - weights to come {fmt_gib(owed)} - reserve), fp16 "
+            f"{fmt_gib(max(1, int(users or 1)) * (c.per_token * int(ctx) + c.fixed))} GB for {int(ctx)} x {max(1, int(users or 1))}")
+    return lambda fmt: CP.fits(states, cfg, room, fmt, int(ctx), int(users or 1), window_ctx=int(ctx))
+
+# kyojin_core/engine/lane_ops.py
+def mark_slice(host, ln, hn, last: bool) -> None:
+    """the marks the prompt rows read so far (ln.off) reached, every engine: the point a waiting follower shares (ln.coal), the points planned ahead
+    (ln.leads, sorted; one the read passed without stopping is lost), the deepest turn cut; then the last slice arms the lane's decode"""
+    store, at = host.lane_store_for(ln), ln.off
+    cut = max(getattr(ln.s, "cuts", ()), default=0)
+    if ln.coal and not ln.coal_marked and at == ln.coal:
+        store.mark(ln, at, hn, False)
+        if cut == at and not ln.marked:
+            ln.marked = True
+        else:
+            store.shared_base(ln)
+        ln.coal_marked = True
+    while ln.leads and ln.leads[0] <= at:
+        if ln.leads.pop(0) == at:
+            store.mark(ln, at, hn, True)
+    if cut and at == cut and not ln.marked:
+        store.mark(ln, at, hn, False)
+        ln.marked = True
+    if last:
+        store.arm(ln, hn)
+
+# kyojin_core/engine/fused_seams.py
+class MixKit:
+    """the depth-mix launch of graph/span_rules on a backend with `mix_ok` and an op table with `depth_mix_rows` (states read lazily, any row count)"""
+
+    def __init__(self, be):
+        self.be, self.o = be, be.OPS
+
+    def array(self, w):
+        return w if self.o.is_tensor(w) else None
+
+    def derived(self, key, srcs, make):
+        cache, key = self.be.__dict__.setdefault("_mix_rows", {}), (*key, *map(id, srcs))
+        hit = cache.get(key)
+        if hit is None or any(a is not b for a, b in zip(hit[0], srcs)):
+            hit = (tuple(srcs), make())
+            if self.o.try_eval(hit[1]):                              # not while a trace runs: its values are not arrays yet
+                cache[key] = hit
+        return hit[1]
+
+    def rows32(self, qs):
+        return self.o.concat([self.o.cast(q, "float32") for q in qs])
+
+    def norm_rows(self, ws):
+        return ws[0] if all(w is ws[0] for w in ws) else self.o.stack([self.o.cast(w, "float32") for w in ws])
+
+    def mix_takes(self, states, queries: int, eps) -> bool:
+        return self.be.mix_ok(states, queries, eps)
+
+    def mix(self, states, q, eps, nw, eps_n, pair):
+        D, nq = int(states[0].shape[-1]), int(q.shape[0])
+        if nw is not None and (nq > 4 or D > 4096):
+            return None
+        out = self.o.depth_mix_rows(states, q, D, eps, **({} if nw is None else dict(norm_w=nw, norm_eps=eps_n, out_dtype=self.o.dtype("float32"))))
+        return [out[:, k] for k in range(nq)]
+
+# kyojin_core/engine/decode_plan.py
+def snap_state(o: Any, array_type: type | None = None, seen: dict[int, int] | None = None) -> tuple[Any, ...]:
+    """Snapshot mutable containers (dicts, lists, state objects' __dict__) in place so a
+    failed trace can be rolled back without breaking caller object identity."""
+    seen = {} if seen is None else seen
+    if id(o) in seen:
+        return ("v", o)
+    if isinstance(o, dict):
+        seen[id(o)] = 1
+        return ("d", o, {k: snap_state(v, array_type, seen) for k, v in o.items()})
+    if isinstance(o, list):
+        seen[id(o)] = 1
+        return ("l", o, [snap_state(v, array_type, seen) for v in o])
+    leaf_types: tuple[type, ...] = (str, bytes, int, float, bool, tuple, type(None))
+    if array_type is not None:
+        leaf_types = (array_type,) + leaf_types
+    if not isinstance(o, leaf_types) and hasattr(o, "__dict__"):
+        seen[id(o)] = 1
+        return ("o", o, {k: snap_state(v, array_type, seen) for k, v in vars(o).items()})
+    return ("v", o)
+
+# kyojin_core/engine/kv_budget.py
+def admit_bytes(per: float, fixed: float, dper: float, spec_head: bool, new_want: int, active: list, *, row_bytes: float, mix_rows: int, base_bytes: float = 0,
+                dev_total: int, host_total: int, dev_free, ops, marks: float = 0) -> bool:
+    """admission of a queued request against device memory: admit_demand (bytes needed), admit_margin (reserve; unified = the device reports
+    >= 0.7 of the host RAM), admit_ladder (evict, admit or queue). The backend gives the memory numbers: dev_total, host_total (0 = unknown),
+    dev_free(unified) bytes, and `ops` (admit_ladder's, without free / dev_free)."""
+    kv, hard, need, owed_fix = admit_demand(per, fixed, dper, spec_head, new_want, active, marks)
+    unified = host_total > 0 and dev_total >= 0.7 * host_total
+    ops.dev_free = lambda: dev_free(unified)
+    ops.free = lambda: ops.dev_free() + ops.cached()
+    return admit_ladder(need, kv, hard, fixed, owed_fix, admit_margin(unified, row_bytes, mix_rows, base_bytes), ops)
+
+# kyojin_core/server/api.py
+@dataclass
+class Sampling:
+    temperature: float = 0.0
+    top_p: float = 1.0
+    top_k: int = 0
+    min_p: float = 0.0
+    seed: int | None = None
+    presence_penalty: float = 0.0                 # OpenAI: logit -= p for every token already generated (spec/sampler.penalize)
+    frequency_penalty: float = 0.0                # OpenAI: logit -= f * (times generated)
+    repetition_penalty: float = 1.0               # HF / llama.cpp repeat_penalty: a generated token's logit / r (> 0) or * r (< 0)
+    repeat_last_n: int = 256                      # penalty window over the CONTEXT (prompt + generated; llama.cpp repeat_last_n): N > 0 last N, -1 all, 0 generated only
+    ban: tuple = field(default=(), compare=False, repr=False)   # a continuation to exclude: the n-th new token may not be ban[n] while the new tokens equal ban[:n] (server/toolrepeat.py)
+    base: int = field(default=0, compare=False, repr=False)      # len(seen) before the first generated token (the seeded prompt tail)
+    seen: list = field(default_factory=list, compare=False, repr=False)   # the tokens this request generated (its picker appends) behind the prompt tail seeded by Engine.submit (penalties only)
+    constraint: object | None = field(default=None, compare=False, repr=False)   # structured.Grammar of a response_format request (None = free text)
+
+    @property
+    def penalized(self) -> bool:
+        return bool(self.presence_penalty or self.frequency_penalty or self.repetition_penalty != 1.0 or self.ban)
+
+    @property
+    def numeric(self) -> bool:
+        return bool(self.presence_penalty or self.frequency_penalty or self.repetition_penalty != 1.0)
+
+    @property
+    def greedy(self) -> bool:
+        return self.temperature <= 0.0 and not self.penalized      # a penalized request draws from the penalized row (temperature ~0: its argmax)
+
+# kyojin_core/server/mlx_meta.py
+class ProbeClock:
+    """wall-clock budget of a probe loop: check() raises ProbeBudgetExceeded once `budget` seconds have passed (0 = never)"""
+
+    def __init__(self, budget: float, now=time.monotonic):
+        self.budget, self.now, self.t0 = float(budget), now, now()
+
+    def check(self) -> None:
+        if self.budget > 0 and self.now() - self.t0 > self.budget:
+            raise ProbeBudgetExceeded(f"over the {self.budget:.0f}s probe budget")
+
+# kyojin_core/server/mlx_batch.py
+def start(engine, first, adopt=None, K: int | None = None):
+    """a Wave with `first` as its lane 0 (on the engine thread, `first` already taken off the queue); None when `first` did not get a lane
+    (admit ended it). K=1 starts a lone-lane wave over engine.st (no extra lane stepper, preserves prefix continuation, pipelining, lone_arm,
+    vision); K>=2 (default engine.batch_slots) starts a batch wave. adopt = (tok, pick): `first` was served in a K=1 wave up to its token `tok`
+    (engine.st holds everything before it, `tok` is handed over, not yet fed): it becomes batch lane 0 (promotion)."""
+    from kyojin_core.server import mlx_engine as ME
+
+    K = max(1, int(engine.batch_slots)) if K is None else int(K)
+    if K == 1:
+        if adopt is not None:
+            raise RuntimeError("mlx_batch.start: adopt needs >= 2 slots")
+        w = Wave(engine, 1, [], lone=True)
+        if w.admit(first):
+            return w
+        w.close()                                            # admit ended `first` itself ('error' / 'memory')
+        return None
+    if K < 2:
+        raise RuntimeError("mlx_batch.start: a wave needs >= 2 slots")
+    idle = engine._lane_pool
+    if idle is None:
+        idle = engine._lane_pool = []
+    w = Wave(engine, K, idle)
+    adopted = w.adopt(first, adopt) if adopt is not None else None
+
+    # Preserve the live K=1 state as a snapshot (within RAM budget) and reset engine.st so K batch lanes don't coexist with an extra live lane.
+    if adopted is None and engine.pc_on and engine.fed and engine.fed_ns == ME._pc_ns() and engine.st is not None:
+        try:
+            engine._save_snap(engine.fed, engine.st.snapshot(), engine.tap_tail, engine.fed_ns)
+        except Exception:                                    # noqa: BLE001
+            pass
+    if engine.st is not None and engine.empty is not None:
+        try:
+            engine._reset()
+        except Exception:                                    # noqa: BLE001
+            pass
+
+    if adopted is not None:
+        w.join(adopted, adopt[0])
+    elif not w.admit(first):                                 # admit ended `first` itself ('error' / 'memory')
+        w.close()
+        return None
+    return w
+
+# kyojin_core/engine/startup.py
+def after_load(ctx: int, room: int | None, growing_per_token: float | None, lane_bytes: int, *, explicit: bool = False,
+               users_max: int = USERS_MAX, transient_per_token: float = 0.0) -> tuple:
+    """(ctx, users, limit) once the weights are resident and one sequence state is allocated at its capacity (the fixed buffers are in the
+    measured active memory). room = what is still free (minus cache, prefill transient, margin); growing_per_token = the measured slope of the
+    states that grow while a prompt is read (compressed / pooled caches): a full `ctx` prompt needs growing_per_token x ctx more.
+    An explicit context is kept (limit 'explicit-over' when it does not fit: said in the log); a planned one is lowered to what fits.
+    users = 1 + the further sequences (lane_bytes at capacity + their growth) that fit next to it, <= users_max.
+    growing_per_token None: some states grow and their slope was not measured (explicit context): users is None and limit 'unmeasured'
+    (never a count the states could not hold). transient_per_token = the measured growth of the prefill peak per key already read (an
+    per-row prefill intermediates kept alive across pieces, or a growing cache reallocated and copied): the last piece of a full prompt
+    needs it x ctx once, next to the states."""
+    if room is None:
+        return ctx, 1, "unknown"
+    if growing_per_token is None:
+        return ctx, None, "unmeasured"
+    per = growing_per_token + max(0.0, float(transient_per_token or 0.0))
+    need = per * ctx
+    limit = "fits"
+    if need > room:
+        if explicit:
+            limit = "explicit-over"
+        elif per > 0:                                                  # nothing grows: no shorter context frees anything
+            ctx = max(FLOOR, int(room // per) // ALIGN * ALIGN)
+            need, limit = per * ctx, "memory"
+    if room < need:
+        limit = "explicit-over" if explicit else "over-budget"           # even the floor context does not fit: said on /health and in the log
+    lane = int(lane_bytes) + growing_per_token * ctx
+    more = 0 if lane <= 0 else int(max(0, room - need) // lane)
+    return ctx, max(1, min(int(users_max), 1 + more)), limit
+
+# kyojin_core/engine/stepper_ops.py
+def launch_one(st, tok, kind: str):
+    """one decode row, not waited for: "plain" -> [1] ids without taps, "argmax" -> scalar id, "rows1" -> (ids, taps); `tok` may be the last launch's"""
+    drop(st)
+    lazy, ple = st.o.is_dev(tok), getattr(st, "_ple_nodes", ())
+    host = lambda: max(int(tok.reshape(-1)[0].item()) if lazy else int(tok), 0)  # noqa: E731  (0 for graph/token_guard's NO_TOKEN)
+    if kind == "argmax":
+        st.o.flush_lane(st)
+    else:
+        st.drop_caps()
+    if kind == "plain" and (not st.compile or (ple and not st.ple_dev_ok())):
+        return _launch_sync(st, host(), kind)
+    lb, dev, rows = st._set_live(st.n + 1), bool(ple) and st.ple_dev_ok(), ("all" if kind == "rows1" else "last")
+    key = st._prog_key(1, rows, True, lb, False, *(("pledev-" + kind,) if dev else ("plain",) if kind == "plain" else ()))
+    if kind != "plain" and not dev and (ple or key not in st.progs):       # these two run the program step() traced
+        return _launch_sync(st, host(), kind)
+
+    def forward(t, p, rope):
+        with head_pick():
+            r = st._run(t, p, rows, rope_pos=rope, **({} if kind != "plain" else {"tail_keep": 0}))
+        if kind != "plain":
+            return _greedy(st, r, rows)
+        return st.o.token_argmax((r[0] if st.aux else r)[-1]).reshape(1)
+    toks, pos = st.o.clamp_min(st.o.int32(tok.reshape(1)), 0) if lazy else st.o.int32([int(tok)]), st.o.span(st.n, st.n + 1)
+    st.n += 1
+    out = _program(st, key, forward, toks, pos, None, dev=dev, wait=not dev)
+    if out is None:                                             # nothing ran: this token is redone eagerly
+        st.n -= 1
+        return _launch_sync(st, host(), kind)
+    if kind == "rows1":
+        am, taps = (out[0], out[1]) if st.aux else (out, None)
+        st.o.async_eval(am if taps is None else (am, taps))
+        return am, taps
+    st.o.async_eval(out)
+    return out
+
+# kyojin_core/engine/tick.py
+def row_cap(rows: int, n_dec: int, row_bytes: float, dev_free: int, cached: int, margin: int, base: float = 0) -> tuple:
+    """(rows, was_capped): a mixed step's prefill rows within the free device memory. The allocator's cache counts while the whole step fits in
+    dev_free + cached; when it does not, only dev_free. base = the bytes of a step whatever its rows (peak_line).
+    Under the margin a measured pass still reads CRAWL_ROWS while dev_free leaves CRAWL_SPARE beside them: MIN_SLICE rows a pass read two
+    68K prompts on a full card at ~200 tok/s for minutes, every other request queued behind them (a pass that does run out is run again smaller)."""
+    margin += base
+    free = dev_free + cached
+    if free - margin < (rows + n_dec) * row_bytes:
+        free = dev_free
+    fit = int((free - margin) / max(row_bytes, 1.0)) - n_dec
+    if fit < rows:
+        spare = int((dev_free - base - CRAWL_SPARE) / row_bytes) - n_dec if row_bytes > 0 else 0
+        return max(MIN_SLICE, fit, min(CRAWL_ROWS, spare, rows)), True
+    return rows, False
+
+# kyojin_core/server/mlx_batch.py
+def _pf_headroom_ok() -> bool:
+    """True when active Metal memory is under 70% of the working-set budget and reclaimable RAM leaves >= PF_BIG_FREE_BYTES."""
+    if _flags.value("mlx_chunk"):
+        return False
+    try:
+        from kyojin_core.engine import kv_budget as KB
+        rt = get_runtime("mlx")
+        bud = int(rt.device_info().get("max_recommended_working_set_size") or 0)
+        act = int(rt.active_bytes())
+        free = KB.reclaimable_bytes()
+        return bud > 0 and act < int(0.70 * bud) and free is not None and int(free) >= PF_BIG_FREE_BYTES
+    except Exception:                                        # noqa: BLE001
+        return False
+
+# kyojin_core/server/ablation.py
+def backend_device(be) -> str:
+    """the torch device of a loaded backend: `dev` (every torch backend: TorchRef, CudaBackend, ROCm). Never `be.device` first: on a
+    kyojin_core.backend.Backend subclass (CudaBackend) it is the engine Device seam, a property that RAISES RuntimeError ('no device installed')
+    until an engine installs one (RTX F15 run, 16:15)."""
+    dev = be.dev
+    if dev is not None:
+        return str(dev)
+    try:
+        d = be.device
+    except RuntimeError:                                               # the Device seam: no device installed yet, not a torch device anyway
+        d = None
+    return str(d) if isinstance(d, str) or type(d).__name__ == "device" else "cpu"
+
+# kyojin_core/server/__main__.py
+def quiet_idle_runtime(env=os.environ) -> None:
+    """ROCm: the ROCr 1.21 of the torch wheels keeps one thread at 100 % of a core for as long as the process lives after its first kernel
+    (AsyncEventsLoop, ROCm/TheRock#7051); without the rocprofiler registration it sleeps (gfx1151: 100 % -> 0 %, launch time unchanged).
+    Read at runtime init, so set before the first device call. Kept on when a profiler tool is attached or the variable is already set."""
+    if not (env.get("ROCP_TOOL_LIBRARIES") or env.get("HSA_TOOLS_LIB")):
+        env.setdefault("ROCPROFILER_REGISTER_ENABLED", "0")
+
+# kyojin_core/engine/ctx_plan.py
+def gate_formats(model_type) -> tuple:
+    """the KV formats the quality gate passed for a model id (weights/ids/traits SERVING key `kv_gate`; data, filled by the gate)"""
+    try:
+        from kyojin_core.weights.ids.traits import serving
+        return tuple(serving(model_type).get("kv_gate") or ())
+    except Exception:                                                   # noqa: BLE001
+        return ()
+
+# kyojin_core/server/anthropic_routes.py
+def _document(blk: dict, sees: bool) -> list:
+    src = blk.get("source") if isinstance(blk.get("source"), dict) else {}
+    kind, mime, data = src.get("type"), str(src.get("media_type") or ""), src.get("data")
+    title = str(blk.get("title") or "").strip()
+    name = [{"type": "text", "text": f"Document {title}:", "line": True}] if title else []
+    if kind == "content":
+        return name + _parts(src.get("content"), sees)
+    if kind == "base64" and isinstance(data, str) and (mime.startswith("text/") or mime == "application/json"):
+        try:
+            kind, data = "text", base64.b64decode(data).decode("utf-8")
+        except ValueError:
+            pass
+    if kind == "text" and isinstance(data, str):
+        return name + [{"type": "text", "text": data, "line": True}]
+    return [_note(f"document{' ' + title if title else ''}{' (' + mime + ')' if mime else ''} omitted: this server reads plain text and images only")]
+
+# kyojin_core/engine/tq_rows.py
+def lse_attend(o, q, k, v, scale: float, visible=None):
+    """dense softmax attention with its log-sum-exp: q [H, M, D], k / v [H, N, D], visible bool [.., M, N] -> (out fp32 [H, M, D], lse fp32
+    [H, M]); a row with nothing visible: out 0, lse -inf"""
+    s = (o.cast(q, "float32") @ o.permute(o.cast(k, "float32"), 0, 2, 1)) * scale
+    if visible is not None:
+        s = o.where(visible, s, float("-inf"))
+    lse = o.logsumexp(s, -1)
+    fin = (lse - lse) == 0
+    w = o.exp(s - o.where(fin, lse, 0.0)[..., None])
+    return o.where(fin[..., None], w @ o.cast(v, "float32"), 0.0), lse
+
+# kyojin_core/engine/ctx_plan.py
+def fits(states: dict, cfg: dict, room: int | None, fmt: str, ctx: int, users: int = 1, window_ctx: int | None = None) -> bool | None:
+    """users sequences of ctx tokens fit `room` under one KV format (the modeled state cost; slots with no shape rule are measured after the
+    load and do not shrink under a packed format). None = unknown (no room or no state specs)."""
+    if room is None or not states:
+        return None
+    c = state_cost(states, cfg, fmt, window_ctx)
+    return max(1, int(users)) * (c.per_token * int(ctx) + c.fixed) <= int(room)
+
+# kyojin_core/engine/tq_store.py
+def device_rows(o, k, st, qh, kn, vn, pos, scale: float, **extra):
+    """decode / verify rows on the device (traceable / capturable): k.write_rows stores them and returns what the decode kernel needs (live length or
+    the kernel info), k.decode attends. A kit whose kernel takes the new row as an input (k.decodes_new) attends first, so it does not wait for the write."""
+    if k.decodes_new(st, kn):
+        info = kernel_info(o, k, o.cast(pos[:1], "int32"), 0, sink=int(st.cfg["sink"]), window=int(st.cfg["window"]), R=st.R, capT=st.capT, NS=st.NS)
+        out = k.decode(st, qh, scale, info, new=(kn, vn), **extra)
+        k.write_rows(st, kn, vn, pos)
+        return out
+    return k.decode(st, qh, scale, k.write_rows(st, kn, vn, pos), **extra)
+
+# kyojin_core/engine/startup.py
+@dataclass
+class Growth:
+    """what a prompt adds while it is read: state bytes per token (`slope`, None = unmeasured) and the prefill peak (`t_fixed` bytes, None =
+    the static per-row guess; `t_key` bytes per key already read). explicit_piece: the rows of a measured peak of an explicit context"""
+    slope: float | None = 0.0
+    basis: str = "none grows"
+    t_fixed: int | None = None
+    t_key: float = 0.0
+    t_basis: str = "static (explicit -c)"
+    explicit_piece: int | None = None
+
+# kyojin_core/server/mlx_meta.py
+def _bind_drafter(pack, cfg, g, be_shared, W, cap, log=print, kinds=None, load=None):
+    """the best drafter this pack can have (spec/binder.find_head) as the stepper runs it -> (pack_heads.BoundHead | None, copy_only)"""
+    if _flags.value("mac_spec").strip().lower() in OFF_VALUES:
+        log("mlx engine: speculation OFF (KYOJIN_MAC_SPEC=0)")
+        return None, False
+    from kyojin_core.backends.mlx_mla import new_state_fixed
+    from kyojin_core.spec import binder
+    from kyojin_core.spec import policy as _P
+    from kyojin_core.spec.heads.pack_heads import BoundHead, Target
+    from kyojin_core.spec.heads.rnn_head_cfg import head_config, mtp_cfg
+    hc = head_config(cfg)
+    cfg = hc if mtp_cfg(hc) else cfg                             # a GGUF pack declares its head file in the tokenizer's config.json
+    t = Target("mlx", g, be_shared, W, new_state_fixed(cap), cap, dirs=(pack,), load=load or W)
+    b, kind = binder.find_head(cfg, binder.pack_dir_of(pack), target=t, kinds=kinds or binder.KINDS, log=log) or (None, None)
+    if isinstance(b, tuple):                                     # a drafter without a head to arm: copies, or one plugged in by register_head
+        new, taps = b
+        b = BoundHead(None, tuple(taps), int(_flags.value("spec_depth") or _P.policy_config()["maxd"]), 128, kind, drafter_cls=lambda _head: new())
+    if b is None or b.depth < 1:
+        log(f"mlx engine: speculation OFF ({'no drafter' if b is None else 'KYOJIN_SPEC_DEPTH < 1'})")
+        return None, False
+    if b.window_rewind:
+        os.environ["KYOJIN_MAC_SPEC"] = "1"                      # before the target states exist: swa_pool rows recorded -> in-place rewind
+    drafter = b.new() if kind == "ngram" else None
+    log(f"mlx engine: bound {b.what}, depth={b.depth}, window={b.window}, taps={b.taps}")
+    return b, bool(getattr(drafter, "copy_only", False))
+
+# kyojin_core/engine/lane_ops.py
+def mixed_rows(host, dec: list, packed: list):
+    """one forward over the next row of every lane of `dec` and the prompt slices `packed` [(lane, part, is_last)] -> ({id(lane): its last logits row}, the\n    tokens of `dec`), None: it failed and the store ended its lanes. The store's `mixed(lanes, parts, head, n_dec)` runs the rows and returns one row per lane\n    index of `head`; its `picks(dec, rows)` chooses the decoders' tokens"""
+    store, n = host.lane_store_for(None), len(dec)
+    lanes = [*dec, *(ln for ln, _, _ in packed)]
+    parts = [*([ln.nxt] for ln in dec), *(part for _, part, _ in packed)]
+    head = [*range(n), *(n + k for k, (_, _, last) in enumerate(packed) if last)]
+    rows = store.mixed(lanes, parts, head, n)
+    if rows is None:
+        return None
+    return {id(lanes[i]): row for i, row in zip(head, rows)}, store.picks(dec, rows[:n]) if dec else []
+
+# kyojin_core/engine/host_park.py
+def _append_rows(src, old, keep: int):
+    """(host buffer, its first len(src) rows = the copy of src, the rows it already held). `old`: the buffer of an earlier park of this conversation,
+    its first `keep` rows still the session's rows: only the ones past them are read from the card, in place while the buffer has room."""
+    from kyojin_core.backends.host_copy import into
+    rows = int(src.shape[0])
+    if old is None or old.dtype != src.dtype or old.shape[1:] != src.shape[1:]:
+        old, keep = None, 0
+    keep = min(keep, rows, 0 if old is None else int(old.shape[0]))
+    buf = old
+    # rows [0, _filled) may be read by a parked entry or a session that restored it: a conversation that diverged below them writes a copy
+    if buf is None or buf.shape[0] < rows or (rows > keep and keep < getattr(buf, "_filled", 0)):
+        buf = src.new_empty(((rows // SPARE_ROWS + 1) * SPARE_ROWS, *src.shape[1:]), device="cpu")
+        if keep:
+            into(buf[:keep], old[:keep])
+    if rows > keep:
+        try:
+            into(buf[keep:rows], _to_device(src[keep:rows], "cpu"))
+        except Exception as exc:                                       # noqa: BLE001
+            if not is_oom(exc) or src.ndim < 2:
+                raise
+            if src.ndim > 2:
+                for h in range(src.shape[1]):                          # a full card: a row-first view needs a card temporary, one head's rows do not
+                    into(buf[keep:rows, h], _to_device(src[keep:rows, h], "cpu"))
+            else:
+                for a in range(keep, rows, OOM_ROW_CHUNK):             # a latent store [rows, width]: a few rows at a time
+                    b = min(rows, a + OOM_ROW_CHUNK)
+                    into(buf[a:b], _to_device(src[a:b], "cpu"))
+    buf._filled = max(getattr(buf, "_filled", 0), rows)
+    return buf, buf[:rows], keep
+
+# kyojin_core/server/mlx_meta.py
+def probe_ids(cfg: dict, n: int) -> list:
+    """n spread token ids over the vocabulary (fresh rows: MoE routes / row-table reads like a real prompt, not a warm repeated word). No vocabulary
+    size: an error, never a guess (an id past the embedding table is an unchecked read: garbage rows on the GPU, a segfault on the CPU)"""
+    V = int(_text_cfg(cfg or {}).get("vocab_size") or 0)
+    if V < 1:
+        raise ValueError("no vocab_size: the probe cannot pick token ids")
+    return [(i * 7919 + 101) % V for i in range(int(n))]
+
+# kyojin_core/server/tok_dir.py
+def tekken_tokenizer_dir(tekken: str, cache: str | None = None) -> str:
+    """the cached directory with the tokenizer.json converted from a Mistral tekken.json (weights/tekken.py), same cache rules as the GGUF one"""
+    from kyojin_core.weights import tekken as TK
+    src = os.path.realpath(tekken)
+    st = os.stat(src)
+    key = hashlib.sha1(f"{_VERSION}|tekken2|{src}|{st.st_size}|{st.st_mtime_ns}".encode()).hexdigest()[:16]
+    root = cache or _CACHE
+    out = os.path.join(root, f"{os.path.basename(os.path.dirname(src))}-tekken-{key}")
+    if os.path.isfile(os.path.join(out, "tokenizer.json")):
+        return out
+    os.makedirs(root, exist_ok=True)
+    tmp = tempfile.mkdtemp(prefix=".build-", dir=root)
+    try:
+        TK.write_tokenizer_dir(src, tmp)
+        try:
+            os.rename(tmp, out)
+        except OSError:
+            if not os.path.isfile(os.path.join(out, "tokenizer.json")):
+                raise
+            shutil.rmtree(tmp, ignore_errors=True)
+    except Exception:
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise
+    return out
+
+# kyojin_core/server/admin_flags.py
+def _parse(body: dict):
+    if not isinstance(body, dict):
+        raise ValueError('body: {"set": {NAME: value}, "unset": [NAME]}')
+    sets, unset = body.get("set") or {}, body.get("unset") or []
+    if not isinstance(sets, dict) or not isinstance(unset, list):
+        raise ValueError('body: {"set": {NAME: value}, "unset": [NAME]}')
+    for k, v in sets.items():
+        if not allowed(k):
+            raise ValueError(f"flag not allowed: {k!r}")
+        if not isinstance(v, (str, int)) or not _VALUE.match(str(v)):
+            raise ValueError(f"bad value for {k}: {v!r}")
+    for k in unset:
+        if not isinstance(k, str) or not allowed(k):
+            raise ValueError(f"flag not allowed: {k!r}")
+    return {k: str(v) for k, v in sets.items()}, list(unset)
+
+# kyojin_core/engine/lane_ops.py
+def pipeline_plan(n: int, sampler_ok: bool, can_launch: bool, min_left: int, copy_ready):
+    """a plain round's pipelining -> (ahead, deeper): `ahead` = the next step may be launched before this one is read (a device law or greedy,
+    a launch primitive, a token left after the step in flight, no copy ready: `copy_ready()` is read last, only when the rest allows); `deeper` = a second step may be launched in the same pass (two tokens left).
+    `min_left` = the fewest tokens any lane still has to generate"""
+    ahead = n >= 1 and sampler_ok and can_launch and min_left > 1 and not copy_ready()
+    return ahead, ahead and min_left > 2
+
+# kyojin_core/engine/scheduler.py
+def wanted_prefix_key(
+    key: tuple[int, Any],
+    active_lanes: Iterable[Any],
+    queued_ids: Iterable[Sequence[int]],
+    *,
+    digest_fn: Callable[[Sequence[int], list[int]], list[Any]],
+) -> bool:
+    """True when any active prefilling lane or queued request still needs snapshot `key = (n, digest)`."""
+    n = key[0]
+    return any(pos < n < len(ids) and digest_fn(ids, [n])[0] == key for ids, pos in waiting_heads(active_lanes, queued_ids))
+
+# kyojin_core/engine/runtime_iface.py
+def _row_growing(state: Any):
+    """(bytes per context position, positions allocated, positions per row) of every store that grows with the context without bound
+    (spec/state_iface.growth_of, the one definition)"""
+    from kyojin_core.spec.state_iface import growth_of, store_rows
+    for st in (state or {}).values():
+        if isinstance(st, dict):
+            per, rows, bound, _ = store_rows(st)
+            if rows and bound is None:
+                yield per, rows, growth_of(st)[2]
+
+# kyojin_core/engine/tq_store.py
+def put_overlay(o, k, st, streams, n0: int, sink: int) -> None:
+    """the unquantized copies of rotated rows (K, V) [H, T, D] at the host positions [n0, n0 + T): the sink's part and the newest ring rows"""
+    T, nrm = streams[0].shape[1], st[_name(k, "rk")].shape[2]
+    m, a = min(sink, n0 + T) - n0, max(n0, n0 + T - nrm)
+    for c, x in zip("kv", streams):
+        if m > 0:
+            k.put(st, "s" + c, x[:, :m], o.arange_like(m, x) + n0)
+        if nrm:
+            k.put(st, "r" + c, x[:, a - n0:], (o.arange_like(n0 + T - a, x) + a) % nrm)
+
+# kyojin_core/engine/kv_budget.py
+def admit_margin(unified: bool, row_bytes: float, mix_rows: int, base: float = 0) -> float:
+    """bytes kept free for activations / graph pools when admitting a request: 4 GiB on a unified-memory APU, 1 GiB on a discrete device, never
+    under the measured activations of one mixed step at the full row budget (1 GiB < 512 rows x 2.7 MiB on Inkling 2);
+    base = the part of them that does not grow with the rows (engine/tick.peak_line)"""
+    return max((4096 if unified else 1024) * MIB, float(row_bytes) * mix_rows + base)
+
+# kyojin_core/engine/state_kinds.py
+class RecValues(_Kind):
+    """hist + S as values (FixedRecState of a compiled step, growing RecState): the gdn op rebinds both, so references are a snapshot and a prefix mark"""
+    name = "mlx_recurrent"
+
+    def matches(self, state):
+        return type(state).__name__ in ("FixedRecState", "RecState")
+
+    def snapshot(self, state):
+        return {k: v for k, v in rec_vals(state).items() if k in ("hist", "S")}
+
+    def rewind(self, state, snap, keep):
+        return kda_rec.rewind(state, keep, snap)
+
+    def restore(self, state, snap):
+        st = rec_vals(state)
+        st.pop("hist", None), st.pop("S", None)
+        st.update(snap)
+        return True
+
+    prefix_snapshot, prefix_restore = snapshot, restore
+
+# kyojin_core/engine/handover.py
+class Handover:
+    def __init__(self, clock=time.perf_counter):
+        self.clock = clock
+        self.clear()
+
+    def clear(self) -> None:
+        """forget both rates (warm-up rounds, a changed flag)"""
+        self._skipped = self._pair_n = 0
+        self._pair_tok = self._pair_s = 0.0
+        self.lone_reset()
+
+    def lone_reset(self) -> None:
+        """a lone run starts or ends: its rate is its own request's, at its own acceptance and context"""
+        self._t = None
+        self._tok = self._s = 0.0
+
+    def lone_round(self, n: int) -> None:
+        """the lone run emitted n tokens; the first call only starts the clock (arming, captures)"""
+        t = self.clock()
+        if self._t is not None:
+            self._tok += n
+            self._s += t - self._t
+        self._t = t
+
+    def pair_round(self, n: int, seconds: float) -> None:
+        """one decode round of exactly two lanes emitted n tokens in `seconds`"""
+        if self._skipped < PAIR_SKIP:
+            self._skipped += 1
+            return
+        self._pair_n += 1
+        self._pair_tok = self._pair_tok * DECAY + n
+        self._pair_s = self._pair_s * DECAY + seconds
+
+    @property
+    def lone_tok_s(self):
+        return self._tok / self._s if self._tok >= LONE_MIN_TOK and self._s > 0 else None
+
+    @property
+    def pair_tok_s(self):
+        return self._pair_tok / self._pair_s if self._pair_n >= PAIR_MIN and self._pair_s > 0 else None
+
+    def pays(self) -> bool:
+        lone = self.lone_tok_s
+        if lone is None:
+            return False
+        pair = self.pair_tok_s
+        return pair is None or pair >= lone
+
+# kyojin_core/engine/ctx_plan.py
+@dataclass
+class Plan:
+    ctx: int                     # planned context (tokens per request)
+    declared: int                # the config's max
+    fit: int | None              # the largest context one sequence fits (None: unbounded by the model, e.g. no growing state)
+    kv_format: str
+    users: int                   # sequences of `ctx` tokens that fit at once (<= users_max)
+    per_token: float
+    fixed: int
+    room: int | None
+    growing: list
+    limit: str                   # what bounds ctx: declared | memory | floor
+
+    def note(self) -> str:
+        g = lambda v: "n/a" if v is None else f"{v / GiB:.1f}"
+        return (f"ctx plan: ctx {self.ctx} (declared {self.declared}, fit {self.fit if self.fit is not None else 'n/a'}, bound by {self.limit}), "
+                f"kv {self.kv_format}, users {self.users}, {self.per_token / 1024:.1f} KiB/token + {g(self.fixed)} GiB fixed per sequence, "
+                f"room {g(self.room)} GiB" + (f", measured slots {len(self.growing)}" if self.growing else ""))
+
+    def as_dict(self) -> dict:
+        return {"ctx": self.ctx, "declared": self.declared, "fit": self.fit, "kv_format": self.kv_format, "users": self.users, "per_token": self.per_token,
+                "fixed": self.fixed, "room": self.room, "limit": self.limit, "growing_slots": len(self.growing)}
+
+# kyojin_core/engine/tq_store.py
+def config(env, bits: tuple, what: str) -> dict | None:
+    """KYOJIN_TQ -> dict(kbits, vbits, sink, window), None when off. Raises on a malformed value or bit widths the kernels of `what` lack."""
+    c = parse_config(env)
+    if c is None:
+        return None
+    kb, vb, sink, window = c
+    if kb not in bits or vb not in bits:
+        raise ValueError(f"{ENV}={':'.join(map(str, c))!r}: k/v bits must be in {list(bits)} ({what})")
+    return dict(kbits=kb, vbits=vb, sink=sink, window=window)
+
+# kyojin_core/engine/ngram_hash.py
+def engram_compute_ids(
+    tok_in: Any,
+    state: dict[str, Any],
+    *,
+    ngram: int,
+    heads: int,
+    mult: Any,
+    primes: Any,
+    offs: Any,
+    token_map: Any,
+    pad_id: int,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Compute hashed Engram row ids `[T, (ngram - 1) * heads]` and float32 validity mask `[T, 1]` over dict `state`."""
+    ctx_len = int(ngram) - 1
+    tm_np = state.get("_tm_np")
+    if tm_np is None or state.get("_tm_id") != id(token_map):
+        tm_np = np.asarray(token_map, dtype=np.int64)
+        state["_tm_np"] = tm_np
+        state["_tm_id"] = id(token_map)
+    pad = int(tm_np[int(pad_id)])
+    if "toks" in state:
+        prev = state["toks"]
+    elif "tokens" in state:
+        prev = np.asarray(state["tokens"][-ctx_len:], dtype=np.int64) if ctx_len > 0 else np.empty(0, dtype=np.int64)
+    else:
+        prev = np.empty(0, dtype=np.int64)
+    tok_arr = np.asarray(tok_in, dtype=np.int64).reshape(-1)
+    hist = np.concatenate([prev, tok_arr]) if prev.size else tok_arr
+    state["toks"] = hist[-ctx_len:].copy() if ctx_len > 0 else np.empty(0, dtype=np.int64)
+    state["_hist"] = hist  # prev + this pass: lets EngramStatic.rewind keep the first rows of a verify pass
+    ids_out, dead = _engram_hash_core(
+        hist, int(prev.size), int(tok_arr.size), tm_np, pad,
+        ngram=ngram, heads=heads, mult=mult, primes=primes, offs=offs,
+    )
+    valid_out = (~dead).astype(np.float32)[:, None]
+    return ids_out, valid_out
+
+# kyojin_core/engine/stepper_ops.py
+class LongPromptCache:
+    """buffer-cache cap of a long prompt: `policy` = (clear_from rows, limit, headroom, minimum); no-op below clear_from"""
+
+    def __init__(self, o, policy, end: int):
+        clear_from, self.long, self.headroom, self.minimum = policy
+        self.o, self.saved = o, None
+        if 0 < clear_from <= end:
+            self.saved = o.set_cache_limit(self.long)
+            if self.saved < self.long:
+                o.set_cache_limit(self.saved)
+            self.cur = min(self.saved, self.long)
+
+    def recycle(self):
+        if self.saved is None:
+            return
+        recycled = self.o.cache_bytes(); self.o.clear_cache()
+        want = min(self.long, max(self.minimum, int(self.headroom * recycled)))
+        if want != self.cur and want <= self.saved:
+            self.o.set_cache_limit(want); self.cur = want
+
+    def close(self):
+        if self.saved is not None:
+            self.o.clear_cache(); self.o.set_cache_limit(self.saved)
+
+# kyojin_core/engine/kv_disk_adapters.py
+def restore_deeper(disk, ids, reached: int, apply, *, align: int = 1, template=None, on_error=None, stats=None):
+    """The one disk-restore walk of every engine, at admission AFTER the RAM reuse (`reached` = the prefix the state really holds now): the
+    checkpoints of ids deeper than `reached`, longest first; one whose length is not a multiple of `align` (the restored prefix must run the
+    same chunks as a cold prefill) or that does not load is skipped for the next shorter one. apply(tree, extras, n) -> bool writes the first
+    loaded one into the engine's state (False: the state refused it -> 0). A raise anywhere -> on_error(exc) (the engine resets its state) -> 0.
+    template: decode template of disk.load, or a zero-argument callable giving it (built once, at the first load).
+    stats = the engine's counters: kv_disk_hit (+1) and kv_disk_hit_tokens (+n - reached) per applied checkpoint, kv_disk_failed (+1) per
+    refused or failed restore.
+    Returns (new prefix length, the checkpoint's extras): (reached, None) when the disk has nothing better."""
+    try:
+        top, tpl = None, _UNSET
+        while True:
+            n = disk.peek(ids, above=reached, below=top)
+            if not n:
+                return reached, None
+            if n % align == 0 or (getattr(disk, "is_end", None) is not None and disk.is_end(ids, n)):   # a prompt-end mark restores at its own length
+                if tpl is _UNSET:
+                    tpl = template() if callable(template) else template
+                got = disk.load(ids, n, template=tpl)
+                if got is not None:
+                    if not apply(got[0], got[1], n):
+                        _count(stats, "kv_disk_failed")
+                        return 0, None
+                    _count(stats, "kv_disk_hit")
+                    _count(stats, "kv_disk_hit_tokens", n - reached)
+                    return n, got[1]
+            top = n
+    except Exception as e:                                             # noqa: BLE001  (a disk problem costs a prefill, never the request)
+        _count(stats, "kv_disk_failed")
+        if on_error is not None:
+            on_error(e)
+        return 0, None
+
+# kyojin_core/engine/runtime_iface.py
+def get_runtime(name: str) -> BackendRuntime:
+    """Return the runtime adapter for `name`, lazily importing its default module if needed."""
+    key = str(name)
+    rt = _REGISTRY.get(key)
+    if rt is not None:
+        return rt
+    mod_path = _default_modules().get(key)
+    if mod_path is None:
+        raise KeyError(f"unknown runtime backend: {name!r}")
+    mod = importlib.import_module(mod_path)
+    rt = mod.get_runtime()
+    _REGISTRY[key] = rt
+    return rt
+
+# kyojin_core/engine/kv_disk.py
+def _collect_leaf_meta(sk, out):
+    """walk a skeleton -> {blob name: (kind, dtype name, shape)} for array leaves (the keys of head['leaves'] use the same names)"""
+    if not isinstance(sk, dict):
+        return
+    if "a" in sk:
+        out.setdefault(sk["a"], (sk.get("k"), sk.get("dt"), sk.get("sh")))
+        return
+    if "d" in sk:
+        for ks, vs in sk["d"]:
+            _collect_leaf_meta(ks, out)
+            _collect_leaf_meta(vs, out)
+    elif "l" in sk:
+        for v in sk["l"]:
+            _collect_leaf_meta(v, out)
+    elif "o" in sk:
+        for _, vs in sk.get("v", []):
+            _collect_leaf_meta(vs, out)
+    elif "set" in sk:
+        for v in sk["set"]:
+            _collect_leaf_meta(v, out)
+
+# kyojin_core/engine/kv_budget.py
+def snapshot_transient(measured, rows: int, pf_plan, explicit_piece, heavy: bool, chunk_row_bytes: int, heavy_row_bytes: int, scale) -> int:
+    """the prefill transient a snapshot budget leaves room for: the measured peak scaled to `rows` (`scale(measured)`), else the explicit-piece plan scaled
+    to the rows, else a static per-row guess (heavy weights: the larger one) never under the planned peak"""
+    if measured is not None:
+        return scale(measured)
+    if pf_plan is not None and explicit_piece:
+        return int(pf_plan) * rows // max(1, int(explicit_piece))
+    return max(rows * (heavy_row_bytes if heavy else chunk_row_bytes), int(pf_plan or 0))
+
+# kyojin_core/engine/warm.py
+def wave_plan(ids, k: int, ctx: int) -> list:
+    """[(tokens to generate, prompt)] of a warm wave of k lanes: prompts that share no start (one conversation each), and half of the lanes left leave every
+    BURST_ROUNDS rounds, so each row bucket (k, .., 4, 2, 1) runs that many"""
+    ids = list(ids)
+    n, halves = max(1, min(BURST_ROWS, int(ctx) // 4)), (k - 1).bit_length()
+    return [(BURST_ROUNDS * (1 + halves - i.bit_length()), cycle(ids[i % len(ids):] + ids[:i % len(ids)], n)) for i in range(k)]
+
+# kyojin_core/server/batch_engine.py
+class _Slot:
+    __slots__ = ("sid", "s", "off", "pick", "nxt", "keep", "marked", "dr", "hb", "draft_n", "draft_acc", "spec_rounds", "coal", "coal_marked", "leads")
+
+    def __init__(self, sid, s, pick, keep=False, marked=False, dr=None):
+        self.sid, self.s, self.off, self.pick, self.nxt, self.keep, self.marked, self.dr = sid, s, 0, pick, None, keep, marked, dr
+        self.hb = 0                                                 # head frame base of this lane's drafter: row 0 = prompt row hb (> 0 after a cold head resume)
+        self.draft_n = self.draft_acc = self.spec_rounds = 0
+        self.coal, self.coal_marked = 0, False                      # shared-prefix coalescing point (a waiting follower clones the snapshot marked there)
+        self.leads = []                                             # lead cuts still ahead in this prefill (mark_plan minus the prompt end), ascending
+
+# kyojin_core/engine/backend.py
+@runtime_checkable
+class MemoryPlan(Protocol):
+    def row_bytes(self) -> float: ...                                       # marginal bytes of one cached row of one lane
+    def fixed_bytes(self) -> float: ...                                     # per-lane bytes that do not grow with rows (recurrent state, ring)
+    def snapshot_bytes(self, n: int) -> float: ...                          # bytes a snapshot after n rows holds
+    def free_bytes(self) -> int | None: ...                                 # device bytes free now (None: unknown)
+    def cleanup(self) -> None: ...                                          # empty the allocator caches / gc
+
+# kyojin_core/server/structured.py
+class Constraints:
+    """the server-side factory: one Vocab per tokenizer, one Grammar per distinct schema"""
+
+    def __init__(self, tokenizer, vocab_size: int, eos_ids):
+        self.tokenizer, self.vocab_size, self.eos_ids = tokenizer, vocab_size, tuple(eos_ids)
+        self._vocab = None
+        self._grammars = OrderedDict()
+        self.lock = threading.Lock()
+
+    def vocab(self) -> Vocab:
+        with self.lock:
+            if self._vocab is None:
+                self._vocab = Vocab(self.tokenizer, self.vocab_size, self.eos_ids)
+            return self._vocab
+
+    def grammar(self, key: str, schema: dict) -> Grammar:
+        with self.lock:
+            g = self._grammars.get(key)
+            if g is not None:
+                self._grammars.move_to_end(key)
+                return g
+        defs = {}
+        root = compile_schema(schema, defs)
+        Machine(root, defs)._concrete(root)                            # a recursive schema without structure fails here, not mid-stream
+        g = Grammar(Machine(root, defs), self.vocab())
+        with self.lock:
+            self._grammars[key] = g
+            while len(self._grammars) > 32:
+                self._grammars.popitem(last=False)
+        return g
+
+    def blocking(self, ids, marks) -> BlockMarks:
+        key, vocab = ("block", tuple(sorted(ids)), tuple(sorted(marks))), self.vocab()
+        with self.lock:
+            g = self._grammars.get(key)
+            if g is None:
+                g = self._grammars[key] = BlockMarks(ids, marks, vocab)
+                while len(self._grammars) > 32:
+                    self._grammars.popitem(last=False)
+            self._grammars.move_to_end(key)
+        return g
+
+    def shaped(self, json: Grammar, close: str, open_: str, opens: tuple, thinking: bool, extra: dict, block=None) -> ReplyShape:
+        key = ("shape", id(json), str(close), str(open_), tuple(map(str, opens)), bool(thinking), id(block))
+        with self.lock:
+            g = self._grammars.get(key)
+            if g is None:
+                g = self._grammars[key] = ReplyShape(json, close, open_, opens, thinking, extra, block)
+                while len(self._grammars) > 32:
+                    self._grammars.popitem(last=False)
+            self._grammars.move_to_end(key)
+        return g
+
+    def for_request(self, rf):
+        parsed = parse_response_format(rf)
+        return None if parsed is None else self.grammar(*parsed)
+
+# kyojin_core/engine/tq_store.py
+def prefill_chunked(o, k, st, qr, kr, vr, n0: int, *, n_head: int, n_kv: int, head_dim: int, scale: float, chunk_bytes: int, page: int, mask=None):
+    """qr fp16 [n_head, T, D] rotated queries, kr / vr fp16 [n_kv, T, D] new rows -> fp16 [n_head, T, D] rotated output. Past keys [0, n0) in chunks
+    (dequantized per chunk, GQA folded into the query rows), then the T new rows; merged by lse (attn_lse, tq_rows.lse_attend).
+    mask None: no mask on the past, the new rows causal. mask = a dense allow [T, n0 + T]: it alone decides (the score tile is bounded)."""
+    g, T = n_head // n_kv, qr.shape[1]
+    qf = qr.reshape(n_kv, g * T, head_dim)
+
+    def part(a, b):
+        kc, vc = past(o, k, st, n0, "k", a, b), past(o, k, st, n0, "v", a, b)
+        if mask is None:
+            return attn_lse(o, k, qf, kc, vc, scale, False)
+        return lse_attend(o, qf, kc, vc, scale, o.repeat_heads(mask_rows(mask, a, b)[None], g, 0).reshape(g * T, b - a)[None])
+
+    acc, lse = chunked_attend(o, n0, chunk_rows(chunk_bytes, n_kv, head_dim, 0 if mask is None else n_head * T, page), part)
+    kn, vn = o.repeat_heads(kr, g, 0), o.repeat_heads(vr, g, 0)
+    out, l = (attn_lse(o, k, qr, kn, vn, scale, True) if mask is None
+              else lse_attend(o, qr, kn, vn, scale, mask_rows(mask, n0, n0 + T)[None]))
+    if acc is None:
+        return o.cast(out, "float16")
+    return o.cast(merge_lse(o, acc.reshape(n_head, T, head_dim), lse.reshape(n_head, T), out, l)[0], "float16")
+
+# kyojin_core/server/legacy_fn.py
+def upgrade(body: dict) -> tuple[dict, bool]:
+    """(the request in tools form, reply in the legacy shape?). A request with nothing legacy in it comes back as the same object, False."""
+    if not isinstance(body, dict) or not _is_legacy(body):
+        return body, False
+    fns, fc = body.get("functions"), body.get("function_call")
+    if fns is not None and body.get("tools") is not None:
+        raise ChatError("functions and tools cannot be used together (functions is the legacy form of tools)")
+    if fc is not None and body.get("tool_choice") is not None:
+        raise ChatError("function_call and tool_choice cannot be used together (function_call is the legacy form of tool_choice)")
+    out = {k: v for k, v in body.items() if k not in ("functions", "function_call")}
+    if fns is not None:
+        if not isinstance(fns, list):
+            raise ChatError("functions must be an array of function definitions")
+        for i, f in enumerate(fns):
+            if not isinstance(f, dict) or not isinstance(f.get("name"), str):
+                raise ChatError(f"functions[{i}] must be an object with a name")
+        out["tools"] = [{"type": "function", "function": f} for f in fns]
+    if fc is not None:
+        out["tool_choice"] = _tool_choice(fc)
+    out["messages"] = _messages(body.get("messages"))
+    return out, fns is not None
+
+# kyojin_core/server/graceful.py
+def install_signals() -> None:
+    """SIGTERM behaves as Ctrl-C; SIGINT is restored when the launcher left it ignored (`cmd &` without job control). Main thread only."""
+    if threading.current_thread() is not threading.main_thread():
+        return
+    signal.signal(signal.SIGTERM, signal.default_int_handler)
+    if signal.getsignal(signal.SIGINT) is signal.SIG_IGN:
+        signal.signal(signal.SIGINT, signal.default_int_handler)
+
+# kyojin_core/engine/ctx_plan.py
+def format_env(fmt: str, backend: str = "mlx", states: dict | None = None) -> dict:
+    """the env one KV format sets (empty for fp16). states (graph.states): a backend whose stores differ by state kind (kv_caps.kv_format_env
+    with a `states` argument: the GQA packed store vs the MLA latent store) sets the knob of each kind the graph has"""
+    bits = FORMATS.get(fmt)
+    caps = registry.kv_caps(backend)
+    if bits is None or caps is None:
+        return {}
+    return caps.kv_format_env(bits, TQ_SINK, TQ_WINDOW, states=states)
+
+# kyojin_core/engine/graph_decode_inputs.py
+class HostEmbed:
+    """the `embed` table kept in host RAM (keep_table_on_host): rows gathered from the mmap, only they reach the device. A backend mixes
+    this in and sets `dev`."""
+    framework = "torch"
+
+    def _host_embed(self, table) -> bool:
+        """keep_table_on_host, decided once per table"""
+        dec = self.__dict__.setdefault("_host_embed_dec", {})
+        use = dec.get(id(table))
+        if use is None:
+            use = keep_table_on_host(table, self.dev, self.framework)
+            if use is not None:
+                dec[id(table)] = use
+        return bool(use)
+
+    def host_table(self, table):
+        return HostTable(self, table) if self._host_embed(table) else None
+
+    def staged_rows(self, table, ids):
+        o = get_ops(self.framework)
+        rows = staged_embed_rows(self, o, table.table, ids)
+        if rows is None and o.is_tensor(ids) and o.capturing(ids):
+            raise RuntimeError("embed: host gather needs the staged row inside a graph capture (graph_decode._prepare_embed)")
+        return rows
+
+    def host_embed_rows(self, table, ids):
+        """fp32 [len(ids), H] rows of the float table gathered on the host (no device copy), moved to the device"""
+        o = get_ops(self.framework)
+        c = self.__dict__.setdefault("_host_tbl", {})
+        t = c.get(id(table))
+        if t is None:
+            raw = o.put(np.ascontiguousarray(table.view()))
+            t = c[id(table)] = o.view(raw, FLOAT_DTYPES[table.fmt]).reshape(tuple(table.shape))
+        ix = o.to(o.cast(o.asarray(ids), "int64"), "cpu").reshape(-1)
+        return o.cast(o.to(t[ix], self.dev), "float32")
+
+# kyojin_core/engine/lone.py
+class Rounds:
+    """THE bookkeeping of a lone run's rounds, every decoder: the clock, the policy's observation, the counters around one `turn`. A run gives dp (its
+    draft policy), clock() and what differs: captures() (graph captures so far: a round that moves it is not a timing reference), settle()
+    (device work the round's time includes), tally(drafted, accepted, verifier) (its counters)"""
+    t0 = 0.0
+    caught = 0                                                      # head catch-up rows flushed in this round
+    ahead_s = 0.0                                                   # host wall spent in verify_ahead during this round (attributed to verify, not draft)
+    _last_ahead_s = 0.0
+
+    def captures(self) -> int:
+        return 0
+
+    def settle(self) -> None:
+        """every round ends in a host read"""
+
+    def spec_round(self, dr, sst, verifier, tok: int, left: int, **kw):
+        """one timed turn -> (drafts, RoundResult | None, its verifier)"""
+        at = {}
+
+        def verify(d):
+            at["n"], at["t"] = self.captures(), self.clock()
+            at["ver"] = verifier(d)
+            return at["ver"]
+        self.t0, self.caught, self.ahead_s = self.clock(), 0, 0.0
+        d, r = turn(self.dp, dr, sst, verify, tok, left, **kw)
+        ahead_s = self._last_ahead_s = self.ahead_s
+        ver = at["ver"]
+        if r is None:
+            return d, None, None
+        self.settle()
+        now = self.clock()
+        n, rows = (d.levels, dict(rows=len(d))) if isinstance(d, DraftTree) else (len(d), {})
+        ctl_s = now - at["t"]
+        if ahead_s and getattr(self.dp, "ctl", None) is None:
+            ctl_s += ahead_s                                        # controller paths already account for draft/ahead inside propose_conf/extend_conf
+        self.dp.observe(n, len(r.emitted), r.accepted, 1e3 * (now - self.t0), ctl_ms=1e3 * ctl_s, captured=self.captures() != at["n"],
+                        caught=self.caught, draft_ms=round(max(0.0, (at["t"] - self.t0) - ahead_s) * 1e3, 3),
+                        verify_ms=round(((ver.t_commit - ver.t_verify) + ahead_s) * 1e3, 3), ahead_ms=round(ahead_s * 1e3, 3), **rows)
+        self.tally(n, r.accepted, ver)
+        return d, r, ver
+
+# kyojin_core/engine/stepper_ops.py
+def set_live(st, n, b, mincap: int = 0, rows=None):
+    """apply the live bucket `b` of `n` rows (None = whole capacity) to the fixed / growing / pooled states; returns b"""
+    st_map = st.ex.state
+    cache = getattr(st, "_live_cache", None)
+    if cache is None or cache[0] is not st_map:
+        fixed_list = [v for v in st_map.values() if getattr(v, "fixed", False)]
+        cache = st._live_cache = (st_map, fixed_list, [v for v in st_map.values() if isinstance(v, dict) and "pool" in v],
+                                  [v for v in fixed_list if getattr(v, "grow_cap", None) is not None])
+        st._grow_max = st._capsig_c = None
+    _, fixed_list, pool_list, grow_list = cache
+    if b is None:
+        for v in fixed_list: v.live = None
+    else:
+        tgt = max(st.o.cap_bucket(n), mincap)
+        if grow_list:
+            gmax, changed = 0, False
+            for v in grow_list:
+                old = int(v.cap)
+                # a sliding store sizes (and shifts) itself for the rows of the call
+                v.grow_cap(v.fit(*(rows or (st.n, n)), tgt) if getattr(v, "slides", False) else tgt); nc = int(v.cap) or tgt
+                changed |= (nc != old); gmax = max(gmax, nc)
+            st._grow_max = (st_map, gmax)
+            if changed: st._capsig_c = None
+        for v in fixed_list:
+            cap = int(getattr(v, "cap", 0) or 0)
+            v.live = b if (not cap or b <= cap) else cap
+    for v in pool_list:
+        st.o.ensure_pool(v, b)
+    return b
+
+# kyojin_core/engine/stepper_ops.py
+def _launch_sync(st, tid: int, kind: str):
+    """a launch with no program to run yet: the same token through step()"""
+    if kind == "plain":
+        return st.o.int32([st.step_argmax([tid], taps=False)])
+    if kind == "argmax":
+        return st.o.int32(st.step_argmax([tid]))
+    out = st.step([tid], rows="all", return_argmax=True)
+    am, taps = out if st.aux else (out, None)
+    return st.o.int32(am), taps
+
+# kyojin_core/engine/kv_ring.py
+def write_window_kv(state, lib, k_new, v_new, pos0, window, swa):
+    """append T rows (k_new / v_new [T, n_kv, d], stored in the store's dtype) at pos0 of the static store (into the ring when the layer is one) and set state['n'];
+    -> (kk, vv, lo): the keys the T queries read; lo = position of the first one (SWA skips keys older than the first query's window)"""
+    T = k_new.shape[0]
+    need, dev = pos0 + T, state["kk"].device
+    kn, vn = k_new.permute(1, 0, 2).to(state["kk"].dtype), v_new.permute(1, 0, 2).to(state["vv"].dtype)
+    lo = first_key(pos0, T, window) if swa else 0
+    if state.get("_ring"):
+        cap = int(state["_ring"])
+        idx = lib.arange(lo, pos0, device=dev) % cap                           # the window rows already in the ring, oldest first
+        kk, vv = lib.cat([state["kk"][:, idx], kn], 1), lib.cat([state["vv"][:, idx], vn], 1)
+        for a, b in ring_spans(pos0, T, cap):
+            at = (pos0 + a) % cap
+            state["kk"][:, at:at + b - a], state["vv"][:, at:at + b - a] = kn[:, a:b], vn[:, a:b]
+    else:
+        state["kk"][:, pos0:need] = kn
+        state["vv"][:, pos0:need] = vn
+        kk, vv = state["kk"][:, lo:need], state["vv"][:, lo:need]
+    state["n"] = need
+    return kk, vv, lo
+
+# kyojin_core/engine/stepper_ops.py
+class StepperRead(PromptRead):
+    """the prompt read of a Stepper (from its row st.n): last-row logits evaluated per piece, st.aux_rows = the taps of the last `tail_keep` rows"""
+
+    def __init__(self, st, ids, tail_keep, ahead, cache_policy, follow: int = 0):
+        super().__init__(st.ex, ids, 0, st.chunk, ahead=ahead)
+        self.follow, self.ced_tail = int(follow), CED.states_tail(st.ex.state)      # follow: rows the caller's next forward reads for certain (0 = unknown)
+        win = tail_keep if tail_keep is not None else getattr(st, "tap_window", None)
+        self.st, self.win, self.sliced = st, None if win is None or not st.aux else max(0, int(win)), False
+        self.cache = LongPromptCache(st.o, cache_policy, st.n + self.n)
+
+    def run(self, part, a):
+        st, rem = self.st, self.n - a - len(part)
+        self.keep = None if self.win is None or rem + len(part) <= self.win else max(0, self.win - rem)
+        toks, pos = st.o.int32(part), st.o.span(st.n, st.n + len(part))
+        st._set_live(st.n + len(part))
+        half = 0 < self.ced_tail < min(len(part), min(rem, self.chunk) if rem else self.follow)
+        with bound(getattr(self.ex, "be", None), _host_tokens=part, _mrope_prompt=not vision_done(self.ex), _ced_half=half):
+            try:
+                out = st._run(toks, pos, tail_keep=self.keep)
+            except CED.HalfRead:
+                out = None
+        st.half_read = out is None                   # the decoder half of the state waits for the next forward: no snapshot, no decode from here
+        if st.half_read:
+            CED.close_half(self.ex.state, st.n + len(part))
+        st._eval_state(out)
+        self.cache.recycle()
+        return out
+
+    def fed(self, out, a, b, end):
+        st = self.st
+        self.sliced |= self.keep is not None
+        taps = out[1] if st.aux and out is not None else None
+        if taps is not None:
+            st.aux_rows = [taps] if int(taps.shape[0]) < (end - a if self.keep is None else self.keep) else st.aux_rows + [taps]
+        st.n += end - a
+
+    def close(self):
+        self.cache.close()
+
+# kyojin_core/engine/tq_store.py
+def circular_attend_blocks(o, k, st, q, k_new, v_new, n0: int, allow, *, n_head: int, n_kv: int, head_dim: int, scale, page_ceil):
+    """decode / verify rows (T <= 8) under a QSA block-top-k allow (PoolRows): the new rows are written, then only the allowed rows (selected
+    blocks + tail block) are gathered from pool / sink / ring at the stored precision and attended. Fixed shapes, no host sync (graph-capturable on
+    the device-position path)."""
+    T = q.shape[0]
+    window = k.fmt(st)[3]
+    sc = float(scale) if scale is not None else head_dim ** -0.5
+    captured = k.capturing()
+    top_p, valid_p, p, r, stail = sparse_parts(o, allow, T)
+    p = o.cast(o.to(p, o.device_of(q)), "int64")
+    if not captured:
+        end = host_pos(p, -1) + 1
+        _prepare(o, k, st, end, n0, page_ceil)
+    if k.device_ok(st, q):
+        k.write_rows(st, k_new, v_new, p)
+    elif captured:
+        raise RuntimeError("tq_static: a captured TQ step needs the device-length path (native TQ kernels)")
+    else:
+        write_at(o, k, st, rotated(o, k, k_new, n_kv, head_dim), rotated(o, k, v_new, n_kv, head_dim), p)
+    tail0 = (p - (p % r)) if stail else (p - ((p + 1) % r) + 1)
+    a = attend_blocks(o, k, st, rotated(o, k, q, n_head, head_dim), blocks=o.cast(top_p, "int64"), block_ok=o.cast(valid_p, "bool"), tail0=tail0,
+                      r=r, p=p, window=window, scale=sc)
+    if not captured:
+        st[_name(k, "hi")] = end
+    return _unrotated_rows(o, k, a)
+
+# kyojin_core/engine/exl3_route.py
+def split_until_fit(lo: int, hi: int, fits, one) -> None:
+    """rows [lo, hi) whose split-K partials overflow: halve until fits(a, b) (the row kernel ran) or one row is left (one(a, b)), instead of
+    one launch per row (16 rows: 2 x 8-row passes, ~7x faster than 16 one-row passes). A row of the row kernel is bit-identical to its
+    one-row launch (same split-K partition), so the chunking does not change the output."""
+    if hi - lo == 1:
+        one(lo, hi)
+        return
+    mid = lo + (hi - lo + 1) // 2
+    for a, b in ((lo, mid), (mid, hi)):
+        if not fits(a, b):
+            split_until_fit(a, b, fits, one)
+
+# kyojin_core/engine/kv_budget.py
+def admit_demand(per: float, fixed: float, dper: float, spec_head: bool, new_want: int, active: list, marks: float = 0) -> tuple:
+    """-> (kv, hard, need, owed_fix) bytes a queued request adds to the live ones (one rule for every engine; the backend measures the inputs).
+    per / dper = KV bytes per row of a trunk / drafter session, fixed = preallocated per-session state (MLA, SWA pool, recurrent, rings),
+    new_want = rows the new request will hold, active = [(want_rows, cap_rows, fixed_cap, dr_cap, has_drafter)] of the running requests.
+    marks = bytes the prefix marks of all of them still take (counted in kv: a request allocates them whatever session it goes on from),
+    hard = KV still to come + fixed state of the queued request and of the unallocated active slots; need = hard + what a prefix snapshot of the fixed
+    state takes beyond the marks (decides when kept sessions / the idle solo go)"""
+    kv = marks + per * new_want + sum(per * max(0, w - c) for w, c, _, _, _ in active)
+    if dper > 0:
+        if spec_head:
+            kv += dper * new_want
+        kv += sum(dper * max(0, w - dc) for w, _, _, dc, has in active if has or dc > 0)
+    owed_fix = sum(max(0, fixed - fc) for _, _, fc, _, _ in active)
+    hard = kv + fixed + owed_fix
+    return kv, hard, hard + max(0, fixed - marks), owed_fix
+
+# kyojin_core/engine/kv_budget.py
+def plan_held(cache_bytes, transient, margin) -> int:
+    """the ONE sum of a plan's fixed terms. The allocator cache and the prefill transient are largely the same buffers (a piece allocates out of
+    the cache and gives its buffers back to it): the larger one + the margin, never less than both stacked (a cache full of other sizes then eats
+    into the margin, never past `free`). Summing all three left no room for 0.3 GiB lanes next to 198 GiB of weights with 23 GiB free."""
+    c, t = int(cache_bytes or 0), int(transient or 0)
+    return max(c, t) + max(int(margin or 0), min(c, t))
+
+# kyojin_core/engine/tick.py
+def pack_slices(pres: list, rem: int, next_cut, feed) -> list:
+    """Fill up to `rem` prompt rows first come, first served: `pres` in admission order, the oldest lane takes all it can (cut at its
+    next split point), the rest goes to the next. Every lane segment adds a fixed cost to the mixed step, so a slice the budget cuts under
+    MIN_SLICE rows is skipped: few long slices finish the prompts one by one where equal shares delay them all. A slice that is short
+    because it ends the prompt or stops at its split point goes in: skipped, lanes with a split a few rows ahead would read one per step.
+    Returns [(lane, part_ids, is_last), ...]."""
+    out = []
+    for ln in pres:
+        if rem <= 0:
+            break
+        want = len(ln.s.ids) - ln.off                                  # rows the lane can read in this step
+        cut = next_cut(ln)
+        if ln.off < cut < ln.off + want:
+            want = cut - ln.off
+        t = min(want, rem)
+        if t <= 0 or (out and t < MIN_SLICE and t < want):
+            continue
+        out.append((ln, feed(ln.s)[ln.off:ln.off + t], ln.off + t >= len(ln.s.ids)))
+        rem -= t
+    return out
+
+# kyojin_core/engine/decode_plan.py
+def can_pool_rec(lanes: list[Any], k: str, gdp_ok_fn: Callable[[int, int], bool] | None = None) -> bool:
+    """True when all lanes hold shape- and dtype-compatible FixedRecState dicts for key `k`, S in the layout of the batched kernels, [1, H, dv, dk]:
+    the reference rows keep S [H, dk, dv] and run session by session on their own dicts, they never read the pool"""
+    sts = [ln.ex.state.get(k) for ln in lanes]
+    if not all(type(st).__name__ == "FixedRecState" and "S" in st and "hist" in st for st in sts):
+        return False
+    if k in pool_unread(lanes[0].ex.g, gdp_ok_fn=gdp_ok_fn):
+        return False
+    s0, h0 = sts[0]["S"], sts[0]["hist"]
+    return len(s0.shape) == 4 and s0.shape[0] == 1 and all(
+        st["S"].shape == s0.shape and st["S"].dtype == s0.dtype
+        and st["hist"].shape == h0.shape and st["hist"].dtype == h0.dtype
+        for st in sts[1:]
+    )
+
+# kyojin_core/engine/moe_policy.py
+class SkewState:
+    """per layer: `use_prefill` never reads the current step's routing on the host; it uses the unique / pairs ratio of the
+    last step (from the prefill pass's own counters, or from a count launched asynchronously by the last gather step)"""
+
+    def __init__(self):
+        self.est = self.last_T = self.pending = None
+        self.from_pf = False
+
+    def note(self, unique: int, pairs: int, T: int) -> None:
+        if pairs <= 0 or unique <= 0:
+            return
+        r = unique / float(pairs)
+        self.est = (r, T) if self.est is None or self.est[1] != T else (0.5 * self.est[0] + 0.5 * r, T)
+
+    def use_prefill(self, static: bool, *, k: int, T: int, up_max: float, last_pf, count) -> bool:
+        """`static` = the answer without an estimate; `last_pf` = the last prefill pass's {"active", "pairs"}; `count()` = launch the
+        unique-expert count of this step and return its pending scalar (`.item()` at the next step)"""
+        pairs = T * k
+        if self.from_pf and last_pf and last_pf.get("active", -1) > 0 and last_pf.get("pairs", 0) > 0:
+            self.note(int(last_pf["active"]), int(last_pf["pairs"]), int(self.last_T))
+        if self.pending is not None:
+            value, p, t = self.pending
+            self.pending = None
+            self.note(int(value.item()), p, t)
+        use = self.est[0] <= up_max if self.est is not None and self.est[1] == T else static
+        self.last_T, self.from_pf = T, use
+        if not use:
+            try:
+                self.pending = (count(), pairs, T)
+            except Exception:
+                self.pending = None
+        return use
+
+# kyojin_core/engine/kv_disk_adapters.py
+def restore_checkpoint(disk, ids, reached: int, write, reset, *, align: int = 1, template=None, stats=None, log=None, room=None) -> tuple:
+    """restore_deeper into one engine state, every engine: write(tree, extras, n) -> bool puts the checkpoint into the state, reset() empties it after a
+    raise. Timed (stats kv_disk_restore_s), counted and logged here. Returns (new prefix length, extras); (reached, None) without a disk tier.
+    room: gives device memory back; a restore that ran out of it runs again after room(), once (put_back: a tier's entry is ready to be loaded again;
+    discard: one that failed for another reason than memory is not kept)."""
+    if disk is None:
+        return reached, None
+    log, t0, label = log or disk.log, time.perf_counter(), getattr(disk, "label", "kv-disk")
+    put_back, retry = getattr(disk, "put_back", lambda: None), []     # retry: per failure, may it run again
+
+    def apply(tree, extras, n) -> bool:
+        t1 = time.perf_counter()
+        if not write(tree, extras, n):
+            return False
+        t2 = time.perf_counter()
+        _count(stats, "kv_disk_restore_s", t2 - t0)
+        log(f"{label}: restored {n} of {len(ids)} tokens: read+decode {t1 - t0:.2f}s (prefetched reads are free), state restore {t2 - t1:.2f}s; {len(ids) - n} rows left to prefill")
+        return True
+
+    def failed(e) -> None:
+        disk.stats["errors"] = disk.stats.get("errors", 0) + 1
+        retry.append(room is not None and not retry and is_oom(e))
+        if not is_oom(e):
+            getattr(disk, "discard", lambda: None)()
+        log(f"{label}: restore failed ({type(e).__name__}: {str(e)[:100]}); " + ("memory given back, run again" if retry[-1] else "full prefill"))
+        reset()
+
+    walk = lambda: restore_deeper(disk, ids, reached, apply, align=align, template=template, on_error=failed, stats=stats)
+    got = walk()
+    if retry and retry[0]:                                             # out of the handler: the error holds nothing any more
+        put_back()
+        room()
+        got = walk()
+        if got[0] <= reached:                                          # nothing applied, and the state was reset: it holds no prefix any more
+            got = 0, None
+        if len(retry) > 1:                                             # no room either way: the copy serves a later request
+            put_back()
+    return got
+
+# kyojin_core/engine/state_cut.py
+def spread(cuts: tuple, sizes=None, max_bytes: float = float("inf")) -> tuple:
+    """at most CUTS_MAX cuts within max_bytes: the shortest and the newest stay, then the ones that split the rows most evenly"""
+    cuts = list(cuts)
+    while len(cuts) > 1 and (len(cuts) > CUTS_MAX or (sizes is not None and sum(map(sizes, cuts)) > max_bytes)):
+        inner = range(1, len(cuts) - 1)
+        cuts.pop(min(inner, key=lambda i: cuts[i + 1][0] - cuts[i - 1][0]) if inner else 0)
+    return tuple(cuts) if sizes is None or sum(map(sizes, cuts)) <= max_bytes else ()
+
+# kyojin_core/engine/kv_ring.py
+def ring_step_rows(state, lib, k_new, v_new, pos, window):
+    """a decode / verify step on a ring store with device positions only (no host read, one shape at every position: capture-safe): T contiguous rows
+    are written at pos % cap; -> (kk, vv [n_kv, window - 1 + T, d], their positions, oldest first). A position < 0 is a key that does not exist yet"""
+    cap, T = int(state["_ring"]), k_new.shape[0]
+    kn, vn = k_new.permute(1, 0, 2).to(state["kk"].dtype), v_new.permute(1, 0, 2).to(state["vv"].dtype)
+    k_pos = pos[:1] + lib.arange(1 - int(window), T, device=pos.device)
+    old = k_pos[:-T] % cap
+    kk, vv = lib.cat([state["kk"].index_select(1, old), kn], 1), lib.cat([state["vv"].index_select(1, old), vn], 1)
+    ring_put(state, k_new, v_new, k_pos[-T:])
+    return kk, vv, k_pos
+
+# kyojin_core/engine/stepper_ops.py
+def row_tables(ex) -> list:
+    out, seen = [], set()
+    for n in getattr(getattr(ex, "g", None), "nodes", ()):
+        if n.block == "embed" and "table" in n.weights:
+            tb = ex.w(n.weights["table"])
+            if callable(getattr(tb, "rows", None)) and not (callable(getattr(tb, "device_ok", None)) and tb.device_ok()) and id(tb) not in seen:
+                seen.add(id(tb)); out.append(tb)
+    return out
+
+# kyojin_core/engine/state_kinds.py
+class SnapState(ValueKind, _Kind):
+    """MLX qsa (pooled block keys + tail) and ple (token / conv tails) states: values are immutable mx arrays or rebinded host arrays, so a snapshot is a shallow copy
+    and a full rewind (keep 0) restores it. A partial rewind (keep > 0) has no per-row record: False, the caller restores and replays the kept rows."""
+    name = "mlx_snap_state"
+
+    def matches(self, state):
+        if not isinstance(state, dict):
+            return False
+        if type(state).__name__ in ("FixedQsaState", "FixedPleState"):
+            return True
+        tk = state.get("tail_k")
+        if tk is not None and "blk_k" in state:
+            return not hasattr(tk, "clone")
+        return "toks" in state and "conv" in state and not hasattr(state["conv"], "clone")
+
+    def rewind(self, state, snap, keep):
+        if keep <= 0:
+            self.restore(state, snap)
+            return True
+        if type(state).__name__ == "FixedQsaState":
+            return True              # ring of r + 8 position-indexed slots, block keys read by position: rows past `keep` are never read and are overwritten by the next step
+        if "toks" in state and "conv" in state and (drop := ple_drop(state, snap, keep)) is not None:
+            if drop > KEEP_ROWS:                                     # the conv history holds KEEP_ROWS spare rows, no more
+                return False
+            ple_cut(state, drop)
+            if drop:
+                conv = state["conv"]
+                state["conv"] = self.o.concat([self.o.zeros((drop, conv.shape[1]), conv.dtype), conv[:conv.shape[0] - drop]])
+            return True
+        return False
+
+# kyojin_core/server/graph_engine.py
+def loader_for(model_type, device):
+    """(loader key, runtime label, loader fn) of the full pack loader this model type takes on this device's runtime, or None.
+    The key is the `loader` mechanism the id table names for it (weights/ids/traits.SERVING), or a model_type prefix (frozen registry)."""
+    gb = _gb(device)
+    mech = serving(model_type).get("loader")
+    for pre, fn, kill in gb.loaders:
+        if (pre == mech or model_type.startswith(pre)) and not (kill and os.environ.get(kill, "1") == "0"):
+            return pre, gb.label, fn
+    return None
+
+# kyojin_core/engine/ctx_plan.py
+def declared_max_ctx(cfg: dict) -> int | None:
+    """the context the config declares (first known key; text_config wins over the top level); None when none is set"""
+    tc = cfg["text_config"] if isinstance(cfg.get("text_config"), dict) else {}
+    for src in (tc, cfg):
+        for k in DECLARED_KEYS:
+            v = src.get(k)
+            if isinstance(v, (int, float)) and 0 < int(v) < 2 ** 31:
+                return int(v)
+    return None
+
+# kyojin_core/engine/kv_disk_adapters.py
+def end_of_request(disk, ids, dump, stats=None, log=None, force_tail: bool = False) -> bool:
+    """The one request-end hook of every engine: once the reply is out (off the TTFT / prefill path), checkpoint the request's ONE prompt mark
+    ids (the deepest marked / chunk-aligned prefix whose state the engine already holds: torch psnap, MLX disk_pending) through save_checkpoint.
+    dump() -> (tree, extras) of the state after exactly ids. stats = the engine's counters: kv_disk_saved (+1 per queued file), kv_disk_failed
+    (+1 per failure). force_tail=True enables the short `tail` delta (eviction / idle / shutdown leaf flushes). No disk or no mark: nothing. Never raises."""
+    if disk is None or not ids:
+        return False
+
+    ok = save_checkpoint(disk, ids, len(ids), dump, log=log, on_error=lambda e: _count(stats, "kv_disk_failed"), end=True, force_tail=force_tail)
+    if ok:
+        _count(stats, "kv_disk_saved")
+    return ok
+
+# kyojin_core/engine/warm.py
+def lane_plan(k: int, depth: int) -> tuple:
+    """-> (before the port opens, after): the (lanes, rows) items of lane_rounds for a pool of k lanes whose rounds draft `depth` tokens (0 = plain), 1 row =
+    the plain step. Before: what a burst runs as its users leave: every lane count of the plain step (left for later they cost the first burst 2 to 13 %),
+    or the full wave's rounds when the lanes speculate (the smaller ones: no loss). After: the smaller waves, then the shorter drafts."""
+    less = range(k - 1, 1, -1)
+    if depth <= 0:
+        return [(k, 1)] + [(n, 1) for n in less], []
+    full = (1, depth + 1)
+    return [(k, r) for r in full], [(n, r) for r in full for n in less] + [(n, r) for r in range(depth, 1, -1) for n in range(k, 1, -1)]
+
+# kyojin_core/server/batch_vram.py
+def lane_growth_bytes(sess, target: int) -> int:
+    """bytes a session still allocates to hold `target` rows: its KV, its window layers (up to the window) and its drafter's KV"""
+    from kyojin_core.spec.state_iface import state_growth_bytes
+    ex = (sess or {}).get("ex")
+    dper, dcap = drafter_kv(sess)
+    return state_growth_bytes(ex.state if ex is not None else {}, target) + int(dper * max(0, target - dcap))
+
+# kyojin_core/engine/state_kinds.py
+class FixedTq(RowCut, _Kind):
+    """FixedTqKV (fixed-shape TurboQuant GQA state): rewind = the fp16 ring repaired from the pool (engine/tq_store.ring_fix); pool / sink rows
+    past n are masked. Restore (dict snapshot) = the arrays of the snapshot (arrays are values)."""
+    name = "mlx_tq_fixed"
+    PREFIX = "none"                                                    # no prompt-end mark: the MLX stepper snapshots whole states
+
+    def matches(self, state):
+        return isinstance(state, dict) and type(state).__name__ == "FixedTqKV"
+
+    def rows(self, state):
+        return int(state["n"].item()) if "n" in state else 0
+
+    def cut(self, state, n):
+        state.rewind(n)
+
+    def snapshot(self, state):
+        return {"n": self.rows(state), "d": dict(state)}
+
+    snapshot_light = RowCut.snapshot
+
+    def restore(self, state, snap):
+        if "d" in snap:
+            state.clear()
+            state.update(snap["d"])
+        else:
+            self.rewind(state, snap, 0)
+
+# kyojin_core/server/gemm_idle.py
+def tune_one(log=None, *, reset: bool = True) -> int:
+    """tune at most one queued key now (seconds at most, aborted early on cancel_tune(True)): the extension's first, else one
+    kyojin_core.tune key; returns the number tuned. Never raises: a failure drops the key's tuning. A step of 0.1 s or more is
+    logged: a request submitted meanwhile waits for it."""
+    m = _ext()
+    if reset:
+        cancel_tune(False)
+    t0 = time.perf_counter()
+    n, src = 0, ""
+    try:
+        if _ext_pending(m) > 0:
+            n, src = int(m.hgemm_tune_pending(1)), "ext hgemm"
+        elif not _CANCELLED and _tune_pending() > 0:
+            from kyojin_core import tune
+            n, src = int(tune.idle_all(0.0)), "tune " + str(next((t.last for t in tune._TUNERS if t.last), ""))
+    except Exception as exc:  # noqa: BLE001
+        if log is not None:
+            log(f"gemm idle tune failed: {type(exc).__name__}: {exc}")
+    dt = time.perf_counter() - t0
+    if log is not None and n and dt >= 0.1:
+        log(f"[idle-tune] {n} key(s) in {dt:.2f}s ({src}); a request arriving now waits for it")
+    return n
+
+# kyojin_core/engine/tq_store.py
+def alloc_arrays(k, st, *, cap: int, n_kv: int, head_dim: int, kbits: int, vbits: int, sink_rows: int, ring_rows: int, dtype, like=None) -> None:
+    for c, bits in (("k", kbits), ("v", vbits)):
+        st[_name(k, c + "w")] = k.zeros((1, n_kv, *k.word_shape(c, cap, head_dim, bits)), k.word_dtype, like)
+        st[_name(k, c + "s")] = k.zeros((1, n_kv, cap), "float16", like)
+        st[_name(k, "s" + c)] = k.zeros((1, n_kv, sink_rows, head_dim), dtype, like)
+        st[_name(k, "r" + c)] = k.zeros((1, n_kv, ring_rows, head_dim), dtype, like)
+
+# kyojin_core/engine/verify_ahead.py
+class TreeAhead(Ahead):
+    """a launched tree pass: its graph outputs, the states' snapshots from before it, and read() -> its spec/tree.DraftTree once the device has built it"""
+    __slots__ = ("_read", "tree")
+
+    def __init__(self, n: int, rows: int, out, states, snaps, read):
+        super().__init__(n, rows, out, None, states, snaps)
+        self._read, self.tree = read, None
+
+    def read(self):
+        if self.tree is None:
+            self.tree = self._read()
+        return self.tree
+
+# kyojin_core/server/anthropic_routes.py
+def _content(parts: list) -> Any:
+    """parts -> one string, or a part list when there is an image in it"""
+    out: list = []
+    line = False
+    for p in parts:
+        if p["type"] != "text":
+            out.append(p)
+            continue
+        own = p.get("line", False)
+        if out and out[-1]["type"] == "text":
+            sep = "\n" if (own or line) and out[-1]["text"] and not out[-1]["text"].endswith("\n") else ""
+            out[-1]["text"] += sep + p["text"]
+        else:
+            out.append({"type": "text", "text": p["text"]})
+        line = own
+    if any(p["type"] != "text" for p in out):
+        return out
+    return out[0]["text"] if out else ""
+
+# kyojin_core/server/batch_vram.py
+def measure_step(
+    peaks: dict,
+    a0,
+    rows: int,
+    kv_per: float,
+    dr_kv_per: float,
+    kv_fixed: int,
+    fresh_count: int,
+    after=None,
+    marks: int = 0,
+):
+    """engine/tick.peak_line -> (bytes per row, base bytes) with this step's device readings; None: tiny slice (< 64 rows), no accelerator, or a
+    sample engine/tick.step_peak skips. after: (allocated, peak) bytes read when the forward ended (vram_after), before the prefix snapshots of the
+    step copied anything; None = now. marks: bytes the forward itself copied at prefix marks (state_iface.tap_bytes)."""
+    if a0 is None or rows < 64:
+        return None
+    grow = rows * (kv_per + dr_kv_per) + kv_fixed * fresh_count + marks
+    a1, top = (_rt().active_bytes(), _rt().peak_bytes) if after is None else (after[0], lambda: after[1])
+    peak = step_peak(a0, a1, grow, top)
+    return None if peak is None else peak_line(peaks, rows, peak)
+
+# kyojin_core/engine/kv_budget.py
+def slot_plan_terms(free_bytes, cache_bytes, pf_chunk, transient, heavy: bool, margin=None):
+    """-> (transient, margin, usable) bytes of the slot plan, the ONE place its terms are subtracted (plan_slots and slot_budget_note read it);
+    transient None = the static per-row guess; margin None = slot_margin; margin / usable None when free_bytes is None"""
+    tr = int(pf_chunk) * (HEAVY_ROW_BYTES if heavy else CHUNK_ROW_BYTES) if transient is None else int(transient)
+    margin = None if free_bytes is None else slot_margin(free_bytes) if margin is None else int(margin)
+    return tr, margin, remaining_bytes(free_bytes, plan_held(cache_bytes, tr, margin))
+
+# kyojin_core/engine/lane_ops.py
+def admit_lane(host, s) -> bool:
+    """THE admission of a request, every engine: its sampler, a lane (`store.take`), the deepest prefix the lane's state can start from (`store.reuse`: RAM,
+    then disk), its image rows, the active set, then what the store arms at once (`store.opened`). A failure ends that request only: the store gives the lane back
+    (`store.abandon`) before the reply goes out. Out of device memory on a store that `retries_admission`: the lane goes back, `store.make_room()` gives up
+    what is only kept for speed (a prefix fork copies KV rows), and the request is admitted once more. -> True = the request holds a lane"""
+    eng, store = getattr(host, "engine", host), host.lane_store_for(None)
+    t0, again = time.perf_counter(), store.retries_admission
+    while True:
+        ln = None
+        try:
+            pick = request_pick(s.sampling, *store.picker())
+            ln = store.take(s)
+            cached = store.reuse(ln, s, pick)
+            bind_lane(ln, s, cached, pick, pick_attr=store.pick_attr, t_start=t0)
+            host._lanes_set.admit(ln, key=getattr(ln, "sid", None))
+            store.opened(ln, s, cached)
+            return True
+        except Exception as exc:                             # noqa: BLE001
+            oom = is_oom(exc)
+            retry, again = again and oom, False
+            eng.log(f"{eng.thread_name}: admission " + (f"out of device memory, run again: {exc_summary(exc, 200)}" if retry else "failed:\n" + traceback.format_exc()))
+            eng.cur = None
+            end = None if retry else eng._err(s, exc)
+            if retry:
+                e = exc
+                while e is not None:                         # the failed attempt's tensors are held by the frames of the error
+                    traceback.clear_frames(e.__traceback__)
+                    e = e.__context__
+            try:
+                if ln is not None:
+                    store.abandon(ln, s, oom)
+            except Exception as exc2:                        # noqa: BLE001
+                eng.log(f"{eng.thread_name}: lane release after a failed admission failed: {exc_summary(exc2, 200)}")
+            if not retry:
+                eng._finish(s, *end)
+                return False
+        gc.collect()                                         # outside the handler: the error no longer holds anything
+        store.make_room()
+
+# kyojin_core/engine/lanes.py
+def lane_spec_extra(rounds: int, drafted: int, accepted: int, label, *,
+                    base: dict | None = None, extra: dict | None = None,
+                    override_extra: bool = False) -> dict | None:
+    """Build finish-event `extra` merged with speculation counters when `rounds > 0`."""
+    spec = reply_counts(rounds, drafted, accepted, label) if rounds else {}
+    if not base and not spec and extra is None:
+        return None
+    return {**(base or {}), **(extra or {}), **spec} if override_extra else {**(base or {}), **spec, **(extra or {})}
+
+# kyojin_core/engine/moe_policy.py
+@dataclass(frozen=True)
+class MoeCostTable:
+    """Measured per-backend MoE dispatch thresholds."""
+
+    pf_min: int
+    pf_scale: float
+    max_pairs: int
+    max_pairs_big: int
+    hotk: int
+    gm_pf_min: int
+    gather_step_cap: Optional[int] = None
+    auto_skew_min_t: int = 16
+    auto_skew_up_max: float = 0.53
+    sliced: bool = False
+    share_min: float = 0.0        # pairs per expected distinct expert from which one matrix launch per expert beats a decode per pair (0: no such launch)
+
+# kyojin_core/engine/sched.py
+def pc_grid_for(batch_spec: bool) -> int:
+    """grid mark grain for this server: a server that can run batched speculative decode keeps the 4096-row grid (its batched draft head
+    verifies against that hidden state); a single-session / no-batch-spec server has no batched draft acceptance to lose and uses the 8192
+    grid, which lets a dense prefill run its 8192-row chunk (amortises the weight dequant) instead of two 4096 chunks"""
+    return pc_grid() if batch_spec else 8192
+
+# kyojin_core/engine/pick.py
+def _read(o, out: dict, dev: dict, n: int, late=()) -> list[int]:
+    """ONE host read of the device tokens and of the late bits; a set bit redraws its lanes from the exact law"""
+    if dev:
+        xs = list(dev.values()) + [o.cast(bit.reshape(1), "int32") for bit, _ in late]
+        flat = o.concat(xs).tolist()
+        out.update(zip(dev, (int(v) for v in flat[:len(dev)])))
+        for short, (_, redo) in zip(flat[len(dev):], late):
+            if short:
+                out.update(redo())
+    return [out[i] for i in range(n)]
+
+# kyojin_core/engine/pick.py
+def draw_rows(picks: list, rows, probs, rs, greedy=None, late=None) -> tuple:
+    """one draw per lane, nothing read for the device ones -> ({lane: host token}, {lane: 1-element token array}). late: the caller reads them before
+    any use, and takes the redraws appended here (spec/sampler.deferred)"""
+    o = get_ops(rs.OPS)
+    dev, out = pick_groups(picks, rows, probs, rs, late), {}
+    for i, pk in enumerate(picks):
+        if i in dev:
+            continue
+        if pk is None:
+            if greedy is not None:
+                out[i] = greedy[i]
+                continue
+            t = token_argmax(rows[i]).reshape(1)
+        else:
+            t = None
+            if getattr(pk, "dev", None) is not None:
+                bits = None if late is None else []
+                t = pk.dev(rows[i]) if bits is None else pk.dev(rows[i], bits)
+                if bits:
+                    bit, redo = bits[0]
+                    late.append((bit, lambda i=i, redo=redo: {i: int(redo())}))
+        if t is None:
+            out[i] = int(pk(rows[i]))
+        else:
+            dev[i] = as_token(o, t)
+    return out, dev
+
+# kyojin_core/engine/kv_disk_adapters.py
+def pool_written(pool, sid: int) -> None:
+    """a state was written into the session from outside its decoder (disk / slot restore): the decoder must reset it before a cold prompt
+    (GraphSpec / greedy decoders skip that reset while they believe the state is still the fresh one they never used). The M-RoPE delta
+    (Executor.rope_delta) is NOT touched: the next request sets it from its own prompt."""
+    gs = pool.decoder(sid)
+    if gs is not None:
+        gs._used = True
+
+# kyojin_core/server/anthropic_routes.py
+def without_unreadable(messages: list, plan, refuse_last: bool) -> list:
+    """chat messages for a model that sees: an image no tower could take becomes a note. It stays in the client's history (a truncated PNG a tool read), so a refusal
+    would come back on every later turn. refuse_last: not in a last message of the user, who gets the error once. The text never varies: the prefix cache reads it."""
+    from ..chat.ds41_render import ChatFormatError, _image_record
+    from ..vision.base import VisionError
+
+    def bad(p: dict) -> bool:
+        try:
+            plan(_image_record(p))
+        except (VisionError, ChatFormatError):
+            return True
+        return False
+    n = len(messages) - (1 if refuse_last and isinstance(messages[-1], dict) and messages[-1].get("role") == "user" else 0)
+    return without_images(messages[:n], bad, UNREADABLE) + messages[n:]
+
+# kyojin_core/server/batch_vram.py
+def session_kv_rows(sess, arena_enabled: bool, arena):
+    """(bytes per KV row, KV rows allocated, fixed bytes) of a pool session.
+
+    Growing stores are those of spec/state_iface.growth_of; every other non-record state tensor (recurrent / conv state, rings,
+    a windowed store) is fixed. The window layers that started live are window_kv's. Rows allocated are those of the
+    position-addressed stores (a pooled index rounds its capacity differently).
+    """
+    from kyojin_core.spec.state_iface import growth_of, rec_keys, store_rows
+
+    is_tensor = _rt().owns_array
+    per, cap, pooled, fixed = 0.0, 0, 0, 0
+    ex = (sess or {}).get("ex")
+    own_rows = not arena_enabled or arena is None or arena.off_why is not None
+    for st in (ex.state if ex is not None else {}).values():
+        if not isinstance(st, dict) or window_rows.held(st)[1]:
+            continue
+        recs = rec_keys(st)
+        got_per, rows, bound, keys = store_rows(st)
+        if bound is None and keys:
+            per += got_per
+            if growth_of(st)[2] == 1:
+                cap = max(cap, rows)
+            else:
+                pooled = max(pooled, rows)
+        else:
+            keys = ()
+        for k, t in st.items():
+            if not is_tensor(t) or k in keys or k in recs:
+                continue
+            n = t.numel() * t.element_size()
+            if k == "rec" and own_rows and "_K" in st and t.dim() > 1 and int(t.shape[1]) > 1:
+                n //= int(t.shape[1])
+            fixed += n
+    return per, cap or pooled, fixed
+
+# kyojin_core/engine/decode_plan.py
+def grow_mincap(lanes: list[Any], n: int, bucket_fn: Callable[[int], int]) -> int:
+    """Shared growable-KV capacity target across `lanes` >= `bucket_fn(n)`."""
+    m = bucket_fn(n)
+    for ln in lanes:
+        gm = getattr(ln, "_grow_max", None)
+        ex = getattr(ln, "ex", None)
+        if gm is not None and ex is not None and gm[0] is ex.state:
+            if gm[1] > m:
+                m = gm[1]
+            continue
+        if ex is not None:
+            for v in ex.state.values():
+                if v is not None and getattr(v, "grow_cap", None) is not None and getattr(v, "allocated", lambda: True)():
+                    if int(v.cap) > m:
+                        m = int(v.cap)
+    return m
+
+# kyojin_core/engine/pick.py
+def pick_groups(picks, rows, probs, rs, late=None) -> dict:
+    """the sampled lanes whose generators can race in one launch (rs.exp_race == each lane's own draw), two lanes of a law or more"""
+    if not hasattr(rs, "exp_race"):
+        return {}
+    sps, keys = [getattr(pk, "sp", None) for pk in picks], {}
+    for i, sp in enumerate(sps):
+        if sp is not None and getattr(picks[i], "gen", None) is not None and (p := device_params(sp)) is not None and rs.race_is_multinomial(rows[i].device):
+            keys[i] = (p, rows[i].dtype, rows[i].numel())
+    gens = lambda ix: [picks[i].gen(rows[i].device) for i in ix]
+    if late is None:                                               # the tokens may feed the next step unread: the shortlist, no host read
+        probs = functools.partial(probs, exact=False)
+    return draw_by_law(rs.OPS, keys, sps, lambda ix: get_ops(rs.OPS).stack_rows([rows[i] for i in ix]), probs, lambda p, ix: rs.exp_race(p, gens(ix)), least=2, late=late, gens=gens)
+
+# kyojin_core/server/app.py
+def arena_active(arena) -> bool | None:
+    """engine status()["slot_arena"] -> does the slot arena serve the rounds; None = the engine reports none.
+    "on" alone is only "not refused": it also holds with nothing allocated (a transient refusal lifted, no session adopted yet: "bytes" is there
+    once the pool is) and while the steps are back on the per-set graphs ("plain_off")."""
+    if arena is None:
+        return None
+    return bool(isinstance(arena, dict) and arena.get("on") and arena.get("bytes") and not arena.get("plain_off"))
+
+# kyojin_core/server/api_errors.py
+def overflow(path: str, exc: ContextOverflow) -> dict:
+    """the 400 of a prompt longer than the context window"""
+    n, ctx, p = exc.n_tokens, exc.ctx, path.split("?")[0]
+    if is_anthropic(path):
+        return body(path, 400, f"prompt is too long: {n} tokens > {ctx} maximum")
+    if p == "/completion":                                             # llama.cpp native
+        return {"error": {"code": 400, "message": f"request ({n} tokens) exceeds the available context size ({ctx} tokens), try increasing it",
+                          "type": "exceed_context_size_error", "n_prompt_tokens": n, "n_ctx": ctx}}
+    what = "input" if p.endswith("/responses") else "prompt" if p.endswith("/completions") and not p.endswith("/chat/completions") else "messages"
+    return {"error": {"message": f"This model's maximum context length is {ctx} tokens. However, your {what} resulted in {n} tokens. Please reduce the length of the {what}.",
+                      "type": "invalid_request_error", "param": what, "code": "context_length_exceeded"}}
+
+# kyojin_core/engine/ctx_plan.py
+def served_bytes(states: dict, cfg: dict, ctx: int, users=1, env=None, window_ctx: int | None = None) -> int:
+    """bytes `users` sequences of `ctx` tokens may grow to, each store costed in the format the env serves it in"""
+    gqa, latent = served_formats(env)
+    one = 0.0
+    for name, spec in (states or {}).items():
+        c = state_cost({name: spec}, cfg, latent if isinstance(spec, dict) and spec.get("kv_lora") else gqa, window_ctx=window_ctx)
+        one += c.per_token * int(ctx) + c.fixed
+    return int(max(1, int(users or 1)) * one)
+
+# kyojin_core/engine/backend.py
+@runtime_checkable
+class StateOps(Protocol):
+    caps: Caps
+
+    def alloc(self) -> int: ...                                             # a fresh empty lane (raises when none is free)
+    def erase(self, lane: int) -> None: ...                                 # release the lane and everything it holds
+    def snapshot(self, lane: int, n: int) -> Any: ...                       # handle on the state after n rows (immutable or owned by the handle)
+    def restore(self, lane: int, handle: Any, n: int) -> int: ...           # lane state := handle; -> rows now held
+    def fork_by_ref(self, src: int, dst: int, ids: list, fed: list) -> int: ...  # dst starts from src's longest usable prefix of ids -> rows shared
+    def rewind(self, lane: int, ids: list, fed: list) -> int: ...           # cut the lane back to the longest common prefix (or a mark) -> rows kept
+    def dump(self, lane: int) -> Any: ...                                   # lane state as a disk-tier payload
+    def load(self, lane: int, payload: Any, n: int) -> int: ...             # payload into the lane -> rows held
+    def nbytes(self, handle: Any) -> int: ...                               # bytes a snapshot / payload holds
+
+# kyojin_core/engine/tq_store.py
+def circular_attend(o, k, st, q, k_new, v_new, n0: int, *, n_head: int, n_kv: int, head_dim: int, op, scale, pos, bias, bias_pf,
+                    page: int, page_ceil, chunk_min: int, chunk_bytes: int):
+    """q [T, n_head * hd], k_new / v_new [T, n_kv * hd] raw (post-rope) -> fp32 [T, n_head * hd]; writes rows [n0, n0 + T). Decode / verify rows go to the
+    device path (device positions and length, graph-capturable) when the kit has it, else to the host-length decode `op`; prompt rows to host_rows."""
+    T = q.shape[0]
+    _, _, sink, window = k.fmt(st)
+    sc = float(scale) if scale is not None else head_dim ** -0.5
+    captured = k.capturing()
+    decode = decode_rows(n_head, n_kv, T, window)
+    if decode and k.device_ok(st, q):
+        if not captured:
+            _prepare(o, k, st, n0 + T, n0, page_ceil)
+        p = k.device_positions(q, pos, T)
+        if p is None:
+            if captured:
+                raise RuntimeError("tq_static: a captured TQ step needs the device positions")
+            p = o.arange_like(T, q) + n0
+        out = device_rows(o, k, st, head_split(o, q, n_head, head_dim)[None], k_new, v_new, p, sc, **({} if bias is None else {"bias": bias}))
+        if not captured:
+            st[_name(k, "hi")] = n0 + T
+        return o.cast(head_join(o, out[0]), "float32")
+    if captured:
+        raise RuntimeError("tq_static: only decode / verify rows (T <= 8) on the device path can be captured")
+    if bias is not None and T <= DECODE_ROWS:
+        raise RuntimeError("tq_static: rel-bias attention needs the device decode path (native TQ kernels)")
+    _prepare(o, k, st, n0 + T, n0, page_ceil)
+
+    def host_decode(qh, L, ring):
+        kb, vb = k.fmt(st)[:2]
+        n = min(sink, L)
+        a = lambda name: st[_name(k, name)]
+        return op(qh, (a("kw"), a("ks")), (a("vw"), a("vs")), (a("sk")[:, :, :n], a("sv")[:, :, :n]), ring, length=L, scale=sc, window=window,
+                  sink_n=sink, kbits=kb, vbits=vb)
+
+    a, is_rotated = host_rows(o, k, st, q, k_new, v_new, n0, n_head=n_head, n_kv=n_kv, head_dim=head_dim, scale=sc,
+                              decode=host_decode if decode else None, bias_pf=bias_pf, chunk_min=chunk_min, chunk_bytes=chunk_bytes, page=page)
+    return _unrotated_rows(o, k, a) if is_rotated else o.cast(head_join(o, a[0]), "float32")

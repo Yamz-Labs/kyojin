@@ -1,5 +1,62 @@
 # Changelog
 
+## [2.0.0] - 2026-12-31
+
+Kyojin V2 is a new engine that replaces the 1.x releases: one package, `kyojin_core`, for Apple Silicon, NVIDIA and AMD Strix Halo,
+instead of one runner per model. More in the [release notes](docs/RELEASE_NOTES_V2.md).
+
+### Benchmarks
+
+See the [README](README.md#speed).
+
+### Engine and backends
+
+- A model is described as a graph of blocks, built from its config. No kernel is written for a model's name ([architecture](ARCHITECTURE.md)).
+- Three backends share the server, scheduler, cache and drafting code: CUDA (NVIDIA), ROCm (AMD Strix Halo) and MLX (Apple Silicon).
+- Weights are read directly from EXL3, GGUF, NVFP4, MXFP4, FP8 and safetensors files. Not every model and format pair works on every machine.
+- `install.sh`, `kyojin launch`, `kyojin connect`, `kyojin top` and `kyojin check` cover install, model choice, client set-up, monitoring and a
+  load check before the download.
+
+### Several users
+
+- Continuous batching with `--slots N`; new prompts are read while the other answers keep being written.
+- When the GPU runs out of memory on NVIDIA or AMD, the server frees kept state or reads prompts in smaller slices and tries again.
+
+### Speculative decoding
+
+- Drafts come from a small head when the model has one, or from text already seen. The big model checks every draft.
+- Structured JSON output works together with drafting.
+
+### Long context
+
+- Prefix cache; conversations can wait in main memory, or on disk with `--kv-disk` (on by default on a Mac) and survive a restart.
+- Compressed KV cache with `--k-bits` / `--v-bits`.
+- A conversation that no longer fits returns the error each client knows, so that the client can compact it.
+
+### Vision and agents
+
+- OpenAI chat and completions, OpenAI Responses and Anthropic Messages APIs, with streaming, tool calls and reasoning.
+- Image input for models that can see (sent in the request, not as web links).
+
+### Community reports
+
+- #253: ERNIE-5.5-Flash-Preview is supported. On Strix Halo, 1 of our 11 test starts aborted during start-up and we have not found the cause. If it happens, start the server again.
+- #254: the Hy4-flash server that raised `hipErrorIllegalAddress` is replaced by the common server. We did not reproduce the crash on the
+  NVFP4 pack; the reported GGUF set-up was not replayed.
+- #258: the published Qwen4-35B-A3B EXL3 pack loads as it is, without an extra embedding file.
+- #259: at `medium` effort, the server no longer adds an effort line of its own to the Qwen3.8 prompt.
+
+### Changed from 1.x
+
+- The per-model start scripts are gone: use `kyojin launch --model YOUR_PACK` or `python -m kyojin_core.server`. The old command-line
+  flags are still understood; a flag that V2 does not support says so at start-up.
+- Install with `install.sh`, or `pip install` followed by `python -m kyojin_core.ext.build` on NVIDIA and AMD. Python 3.11 or newer.
+- Approximations are on by default on some paths: 8-bit copies of large dense layers while decoding (Mac, Strix Halo) and int8 MLP layers
+  while reading NVFP4 prompts (NVIDIA). `KYOJIN_DENSE_BITS=16` and `KYOJIN_PF_INT8=0` turn them off.
+- Native Windows is not supported.
+
+The entries below are about the 1.x code: their file paths and commands do not apply to V2.
+
 ## 1.9.3
 
 Hy4-flash on the Strix Halo box: faster speculative decode, a fix that gives the new MoE kernel path back to the Q3_K file, the client fixes of issue #222, and a client smoke gate that ships in the tree.

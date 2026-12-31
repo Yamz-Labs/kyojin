@@ -1,0 +1,2384 @@
+def case_rope(glue, dev, dims=64, T=3, base=10000.0):
+    pos = torch.tensor([0, 1000, 70001][:T], device=dev)
+
+    def fused():
+        return torch.cat(glue.rope_cos_sin(pos, dims, base), -1)
+
+    def ref():
+        f = base ** (-2.0 * torch.arange(dims // 2, dtype=torch.float64, device=dev) / dims)
+        th = pos.double()[:, None] * f[None, :]
+        return torch.cat([th.cos().float(), th.sin().float()], -1)
+    return fused, ref, (1e-6, 1e-6)
+
+def reasons(path: str = REASONS) -> dict:
+    """section -> name -> (verdict, why)"""
+    with open(path, encoding="utf-8") as fh:
+        raw = json.load(fh)
+    out: dict = {}
+    for s, groups in raw.items():
+        for g in groups:
+            if g["verdict"] not in VERDICTS or not g["why"].strip():
+                raise ValueError(f"{s}: a reason needs a verdict of {VERDICTS} and a text: {g}")
+            for n in g["names"]:
+                if n in out.setdefault(s, {}):
+                    raise ValueError(f"{s}.{n}: two reasons")
+                out[s][n] = (g["verdict"], g["why"])
+    return out
+
+def _blocked(cell: dict):
+    """the run_cell pre-checks: (status, why) when the cell cannot run here, else None"""
+    from matrix_bench import DENY_PORTS
+    if cell.get("skip"):
+        return "skip", str(cell["skip"])
+    if int(cell["port"]) in DENY_PORTS:
+        return "refused", f"port {cell['port']} is a family lane / reserved port"
+    miss = unresolved(cell)
+    if miss:
+        return "failed: env", f"set {', '.join(miss)} (pack paths come from the machine's environment)"
+    if port_busy(cell["port"]):
+        return "skipped", f"port {cell['port']} already answers: someone else's server, left running"
+    lock = expand(cell["lock"]) if cell.get("lock") else None
+    if lock and os.path.exists(lock):
+        return "skipped", f"machine lock {lock} held: {_tail(lock, 1)}"
+    return None
+
+def session(args, level, sid, system, out):
+    """--tasks tasks (at most two), two requests each; a missing tool call is counted and the recorded call is sent so the session goes on"""
+    rng = random.Random(f"{args.seed}-{level}-{sid}")
+    msgs = [{"role": "system", "content": system}]
+    total = 0
+    for task in range(args.tasks):
+        path = f"data/s{sid}/{'ledger' if task == 0 else 'extra'}.txt"
+        a, b = rng.randrange(100, 900), rng.randrange(100, 900)
+        if task == 0:
+            ask = f"Session {sid}. Read `{path}` with read_file, then compute ALPHA_{sid} plus BRAVO_{sid}."
+            body, total = f"ALPHA_{sid} = {a}\nBRAVO_{sid} = {b}", a + b
+        else:
+            ask = f"Now read `{path}` with read_file and add CEDAR_{sid} to your previous answer."
+            body, total = f"CEDAR_{sid} = {a}", total + a
+        msgs.append({"role": "user", "content": ask})
+        r = stream(args, msgs, args.max_tokens)
+        good = r["error"] is None and call_ok(r, path)
+        out.append(dict(r, sid=sid, kind="call", ok=good))
+        cid = f"call_{sid}_{task}"
+        msgs.append({"role": "assistant", "content": r["text"] if good else "",
+                     "tool_calls": [{"id": cid, "type": "function", "function": {"name": "read_file", "arguments": json.dumps({"path": path})}}]})
+        msgs.append({"role": "tool", "tool_call_id": cid,
+                     "content": filler(rng, args.blob_tokens // 2) + "\n" + body + "\n" + filler(rng, args.blob_tokens // 2)})
+        r = stream(args, msgs, args.max_tokens)
+        got = extract_answer(r["text"]) if r["error"] is None else None
+        out.append(dict(r, sid=sid, kind="answer", ok=got == total, expected=total, got=got))
+        msgs.append({"role": "assistant", "content": r["text"] or f"ANSWER: {total}"})
+
+def run_level(args, n):
+    tag = f"{args.seed}-{n}-{args.tag}"
+    system = f"[deployment {tag}]\n{RULES}\n\n{build_shared_prefix(args.system_tokens, seed=args.seed)}"
+    out, stop, peak = [], threading.Event(), [0]
+    ts = [threading.Thread(target=session, args=(args, n, i, system, out)) for i in range(n)]
+    cs = [threading.Thread(target=compactor, args=(args, n, k, system, stop, out)) for k in range(args.compactors if n > 1 else 0)]
+    poll = threading.Thread(target=vram_poll, args=(stop, peak))
+    poll.start()
+    t0 = time.perf_counter()
+    for t in cs + ts:
+        t.start()
+    for t in ts:
+        t.join()
+    stop.set()
+    wall = time.perf_counter() - t0
+    for t in cs:
+        t.join()
+    wall_all = time.perf_counter() - t0
+    poll.join()
+    turns = [r for r in out if r["kind"] != "compact"]
+    comp = [r for r in out if r["kind"] == "compact"]
+    tok = lambda r: int(r["usage"].get("completion_tokens") or 0)
+    ttft = [r["ttft"] for r in turns if r["ttft"] is not None]
+    rate = [(tok(r) - 1) / (r["last"] - r["first"]) for r in turns if r["first"] is not None and r["last"] > r["first"] and tok(r) > 4]
+    later = [r for r in turns if r["usage"].get("prompt_tokens")]
+    cached = sum((r["usage"].get("prompt_tokens_details") or {}).get("cached_tokens") or 0 for r in later)
+    prompt = sum(r["usage"]["prompt_tokens"] for r in later)
+    calls, ans = [r for r in turns if r["kind"] == "call"], [r for r in turns if r["kind"] == "answer"]
+    res = {"sessions": n, "wall_s": round(wall, 2), "agg_tok_s": round(sum(tok(r) for r in out) / wall_all, 1),
+           "turn_tok_s": round(sum(tok(r) for r in turns) / wall, 1), "user_tok_s": round(st.median(rate), 1) if rate else None,
+           "ttft_p50": round(pct(ttft, 50) or 0, 2), "ttft_p99": round(pct(ttft, 99) or 0, 2), "ttft_max": round(max(ttft, default=0), 2),
+           "stall_p99": round(pct([r["gap"] for r in turns], 99) or 0, 2), "stall_max": round(max((r["gap"] for r in turns), default=0), 2),
+           "cached_share": round(cached / prompt, 3) if prompt else None, "prompt_tokens_max": max((r["usage"]["prompt_tokens"] for r in later), default=0),
+           "calls_ok": f"{sum(r['ok'] for r in calls)}/{len(calls)}", "answers_ok": f"{sum(r['ok'] for r in ans)}/{len(ans)}",
+           "compactions": len(comp), "compact_ttft_p50": round(pct([r["ttft"] for r in comp if r["ttft"] is not None], 50) or 0, 2),
+           "failed": sum(r["error"] is not None for r in out), "errors": sorted({r["error"] for r in out if r["error"]})[:4],
+           "vram_mib": peak[0]}
+    if args.dump:
+        res["requests"] = [{k: r.get(k) for k in ("sid", "kind", "ok", "ttft", "gap", "error", "finish_reason", "text", "calls", "expected", "got", "usage")} for r in out]
+    return res
+
+def cmd_compare(a):
+    load = lambda p: json.loads(pathlib.Path(p).read_text())
+    rep = compare(load(a.off), load(a.on), a.max_drop, a.alpha, load(a.off2) if a.off2 else None)
+    print(f"n={rep['n']} acc OFF {rep['acc_off']:.4f} ON {rep['acc_on']:.4f} drop {rep['drop']:+.4f} | "
+          f"lost {rep['off_right_on_wrong']} gained {rep['on_right_off_wrong']} sign p={rep['sign_test_p']:.4f}")
+    for fam, d in rep["families"].items():
+        print(f"  {fam:7s} n={d['n']:3d} OFF {d['off']:.3f} ON {d['on']:.3f}")
+    print(f"text identical {rep['text_identical']:.3f}, mean common-prefix {rep['prefix_frac']:.3f}"
+          + (f", OFF-vs-OFF2 identical {rep['noise_text_identical']:.3f}" if "noise_text_identical" in rep else ""))
+    print(f"VERDICT {rep['verdict']}" + (": " + "; ".join(rep["reasons"]) if rep["reasons"] else ""))
+    if a.json_out:
+        pathlib.Path(a.json_out).write_text(json.dumps(rep, indent=1))
+    return 2 if rep["verdict"] == "FAIL" else 0
+
+def distinct_buffers(pairs):
+    """Number of address-disjoint data buffers among arrays (views / aliases of one buffer count once); None for dtypes numpy cannot map."""
+    spans = []
+    for _, a in pairs:
+        if a.size == 0 or a.dtype == mx.bfloat16:
+            continue
+        mx.eval(a)
+        v = np.asarray(a)
+        p = v.__array_interface__["data"][0]
+        spans.append((p, p + a.nbytes))
+    spans.sort(key=lambda s: (s[0], -s[1]))
+    n, end = 0, -1
+    for lo, hi in spans:
+        if lo >= end:
+            n += 1
+        end = max(end, hi)
+    return n
+
+def select(profiles):
+    """Pick the profile feeding each table column."""
+    t1 = [p for p in profiles if p["goal"] == "decode_t1"]
+    sel = {"t1": None, "max": None, "r4": None, "r8": None, "pf": None}
+    if t1:
+        best = min(_ctx_dist(p) for p in t1)
+        sel["t1"] = _newest([p for p in t1 if _ctx_dist(p) == best])
+        with_ctx = [p for p in t1 if isinstance(p.get("ctx"), (int, float))]
+        if with_ctx:
+            mx = max(p["ctx"] for p in with_ctx)
+            cand = _newest([p for p in with_ctx if p["ctx"] == mx])
+            if cand is not sel["t1"]:
+                sel["max"] = cand
+    for key, r in (("r4", 4), ("r8", 8)):
+        c = [p for p in profiles if p["goal"] == "decode_rows" and p.get("rows_per_pass") == r]
+        if c:
+            best = min(_ctx_dist(p) for p in c)
+            sel[key] = _newest([p for p in c if _ctx_dist(p) == best])
+    pf = [p for p in profiles if p["goal"] == "prefill"]
+    if pf:
+        best = min(_ctx_dist(p) for p in pf)
+        sel["pf"] = _newest([p for p in pf if _ctx_dist(p) == best])
+    return sel
+
+def gate_pf(tok_s, samples, row_tables, base_entry=None):
+    """(current, baseline, warm_mode): the pair the prefill_8K delta is computed on"""
+    b = base_entry or {}
+    bv = b.get("prefill_8K")
+    if not row_tables:
+        cs, bs = _nums(samples), _nums(b.get("prefill_8K_samples"))
+        if len(cs) >= 2 and len(bs) >= 2 and len(cs) != len(bs):
+            return statistics.median(cs[1:]), statistics.median(bs[1:]), True
+        return tok_s, bv, False
+    cur = _warm(samples)
+    if cur is None:
+        return tok_s, bv, False
+    bw = _warm(b.get("prefill_8K_samples"))
+    return cur, (bw if bw is not None else bv), True
+
+def put_back(ex, snap):
+    """in place: a captured graph reads the buffers a slot holds now, so no slot gets another one (a grown store keeps its rows)"""
+    own, rest = snap
+    for k, vals in own.items():
+        st = ex.state[k]
+        for n, v in vals.items():
+            if not torch.is_tensor(v):
+                st[n] = v
+            elif torch.is_tensor(st.get(n)) and st[n].shape == v.shape:
+                st[n].copy_(v)
+    restore_states({k: ex.state[k] for k in rest}, rest)
+
+def run_pause(a, salt: int, decoders: int, compactors: int) -> dict:
+    """`decoders` sessions stream a long reply; once all of them stream, `compactors` sessions submit a compaction. The pause is the
+    longest gap between two deltas of a decoder while a compaction is being served, next to the same before."""
+    run = Run(a, system_prompt(a, salt))
+    out, t_c = {}, [0.0, 0.0]
+
+    def decode(sid):
+        msgs = [{"role": "system", "content": run.system},
+                {"role": "user", "content": f"No tools. Write a long, detailed story about ledger clerk number {sid}, at least 1500 words."}]
+        r = AB.stream_chat_completion(a.base_url, a.model, msgs, max_tokens=a.pause_tokens, temperature=0.0, timeout=a.timeout,
+                                      extra={"reasoning_effort": a.reasoning_effort} if a.reasoning_effort else {}, live=live[sid])
+        out[sid] = r
+
+    live = [[] for _ in range(decoders)]
+    ts = [threading.Thread(target=decode, args=(s,), daemon=True) for s in range(decoders)]
+    for t in ts:
+        t.start()
+    end = time.time() + a.timeout
+    while not all(len(x) >= 20 for x in live) and time.time() < end:
+        time.sleep(0.05)
+    t_c[0] = time.perf_counter()
+    cs = [threading.Thread(target=run.compaction, args=(decoders + i, salt), daemon=True) for i in range(compactors)]
+    for t in cs:
+        t.start()
+    for t in cs:
+        t.join()
+    t_c[1] = time.perf_counter()
+    for t in ts:
+        t.join()
+
+    def gaps(lo, hi):
+        g = []
+        for r in out.values():
+            t = r["chunk_t"]
+            g += [b - x for x, b in zip(t, t[1:]) if b > lo and x < hi]
+        return g
+
+    during, before = gaps(*t_c), gaps(0.0, t_c[0])
+    comp = [r for r in run.rows if r["kind"] == "compact"]
+    return {"decoders": decoders, "compactors": compactors, "compaction_wall_s": round(t_c[1] - t_c[0], 2),
+            "pause_max_ms": round(1000 * max(during, default=0.0)), "pause_p99_ms": round(1000 * (percentile(during, 99) or 0.0)),
+            "gap_p50_ms_during": round(1000 * (percentile(during, 50) or 0.0)), "gap_p50_ms_before": round(1000 * (percentile(before, 50) or 0.0)),
+            "deltas_during": len(during), "compact_ok": [sum(r["ok"] for r in comp), len(comp)],
+            "compact_ttft_s": [round(r["ttft_s"] or 0.0, 2) for r in comp], "compact_prompt_cached": [[r["prompt_tokens"], r["cached_tokens"]] for r in comp],
+            "failed": sum(r["error"] is not None for r in out.values()) + sum(r["error"] is not None for r in comp)}
+
+def wait_health(base_url: str, timeout_s: float = 300.0, proc: subprocess.Popen | None = None) -> dict:
+    t0 = time.monotonic()
+    while time.monotonic() - t0 < timeout_s:
+        if proc is not None and proc.poll() is not None:
+            raise RuntimeError(f"server exited early (rc={proc.returncode})")
+        try:
+            code, obj = http_json(f"{base_url}/health", timeout=5.0)
+            if code == 200 and obj.get("status") == "ok":
+                return obj
+        except Exception:
+            pass
+        time.sleep(0.5)
+    raise TimeoutError(f"server at {base_url} not healthy after {timeout_s:.0f}s")
+
+def load_npz(path):
+    """the arrays of save_npz back in the shape judge() reads"""
+    import numpy as np
+    z = np.load(path)
+    meta = json.loads(str(z["meta"]))
+    cases = {}
+    for m in meta["cases"]:
+        p = f"c{m['context']}_{LANES}x{m['rows']}"
+        cases[m["context"], m["rows"]] = {**{k: z[f"{p}_{k}"] for k in ("block", "group", "lane", "pos")}, "noise": m["noise"], "calls": m["calls"],
+                                          **{a: {k: z[f"{p}_{a}_{k}"] for k in ("kl", "flip", "nll")} for a, _ in ARMS}}
+    return {"cases": cases, "ref_noise": {int(k): v for k, v in meta["ref_noise"].items()}}
+
+def vram_poll(stop, peak):
+    if not shutil.which("nvidia-smi"):
+        return
+    while not stop.is_set():
+        try:
+            v = subprocess.run(["nvidia-smi", "--query-gpu=memory.used", "--format=csv,noheader,nounits", "-i", "0"], capture_output=True, text=True, timeout=5)
+            peak[0] = max(peak[0], int(v.stdout.split()[0]))
+        except (subprocess.SubprocessError, ValueError, IndexError):
+            pass
+        stop.wait(0.5)
+
+def prefill(r, cache, ids, start, snap_at=None):
+    """chunks end on absolute multiples of BLOCK (engine grid). snap_at: list; a snapshot is taken at every block boundary crossed (like Engine.prefix.store) and the last one kept.
+    returns (last logits, last snapshot or None, snapshot ms total, n snapshots)"""
+    pos, lg, last, sms, ns_ = start, None, None, 0.0, 0
+    while pos < len(ids):
+        end = min(len(ids), (pos // BLOCK + 1) * BLOCK)
+        lg = r.prefill_chunk(cache, ids[pos:end])
+        pos = end
+        if snap_at is not None and pos % BLOCK == 0 and pos < len(ids) + 1:
+            with Timer() as t:
+                s = r.snapshot(cache)
+                sync()
+            sms += t.ms; ns_ += 1; last = s
+    if snap_at is not None and EXACT and pos % BLOCK != 0 and pos > start:      # exact end of the prompt, off the grid
+        with Timer() as t:
+            last = r.snapshot(cache)
+            sync()
+        sms += t.ms; ns_ += 1
+    return lg, last, sms, ns_
+
+def _stats(am, n):
+    T, N = am.shape[0], n + am.shape[0]
+    ar = torch.arange(N, device=am.device)
+    m = am[:, :N].bool() & (ar[None, :] <= (n + torch.arange(T, device=am.device))[:, None])
+    allowed = m.sum(1).float().mean().item()
+    qb, kt = a.qb, a.kt
+    nb = T // qb
+    blk = m[:nb * qb].reshape(nb, qb, N).any(1)                                # [nb, N] union per query block
+    union = blk.sum(1).float().mean().item()
+    nt = (N + kt - 1) // kt
+    pad = torch.zeros(nb, nt * kt, dtype=torch.bool, device=am.device)
+    pad[:, :N] = blk
+    tiles = pad.reshape(nb, nt, kt).any(2)
+    hi = n + (torch.arange(nb, device=am.device) + 1) * qb                     # causal band of each block (keys < hi)
+    band_t = (hi + kt - 1) // kt
+    frac = (tiles.sum(1).float() / band_t.float()).mean().item()
+    return dict(T=T, n=n, allowed=allowed, band=n + T, union=union / max(allowed, 1.0), tiles=frac)
+
+class Mac:
+    name, latent_formats = "mac", ("fp16",)
+    formats = {"fp16": (None, 2, 2), "tq6": ("6:6:4:256", .75, .75), "tq4": ("4:4:4:256", .5, .5)}
+
+    def __init__(self):
+        import mlx.core as mx
+        from kyojin_core.backends.mlx import MLXBackend
+        self.x, self.be, self.half = mx, MLXBackend(), mx.float16
+
+    def rand(self, *s, std=1.0, dtype=None):
+        return self.x.random.normal(s).astype(dtype or self.half) * std
+
+    def env(self, fmt):
+        os.environ.pop("KYOJIN_TQ", None)
+        if self.formats[fmt][0]:
+            os.environ["KYOJIN_TQ"] = self.formats[fmt][0]
+
+    def state(self, spec, cap):
+        from kyojin_core.backends.mlx_mla import new_state
+        return new_state("kv0", spec)
+
+    def rewind(self, st, P):
+        if hasattr(st, "trim_to"):
+            return st.trim_to(P)
+        if hasattr(st, "gk") and st.gk is not None:
+            st.gn = P
+        elif getattr(st, "lat", None) is not None:
+            st.lat, st.kpe = st.lat[:P], st.kpe[:P]
+
+    def arange(self, a, b):
+        return self.x.arange(a, b, dtype=self.x.int32)
+
+    def run(self, outs):
+        self.x.eval(outs)
+
+    def delta(self, T):
+        from kyojin_core.ext.mlx import linattn_delta as L
+        mx, h = self.x, LIN
+        q, k = (self.rand(1, T, h["hk"], h["d"], std=.08) for _ in range(2))
+        v, S = self.rand(1, T, h["hv"], h["d"]), mx.zeros((1, h["hv"], h["d"], h["d"]))
+        g, b = mx.random.uniform(.8, 1, (1, T, h["hv"])), mx.random.uniform(0, 1, (1, T, h["hv"]))
+        mx.eval(q, k, v, S, g, b)
+        return lambda: L.gated_delta_chunked(q, k, v, g, b, S)
+
+    def sparse(self, T, P):
+        mx, H, D = self.x, SPARSE["heads"], SPARSE["dim"]
+        np_, w = (P + T) // 4, SPARSE["win"]
+        q, win, pool = self.rand(1, H, T, D, std=.3), self.rand(1, min(P, w) + T, D, std=.3), self.rand(1, np_, D, std=.3)
+        end = mx.maximum((P + mx.arange(T)) // 4, 1)[:, None]
+        idx = mx.sort((mx.random.uniform(shape=(T, min(SPARSE["topk"], np_))) * end).astype(mx.int32), axis=-1)[None]
+        sk = mx.zeros((H,))
+        mx.eval(q, win, pool, idx)
+        return lambda: self.be.attn_sparse_prefill(q, win, pool, idx, sk, scale=D ** -.5, win=w)
+
+    def peak(self):
+        mx, p = self.x, 0
+        for m, k, n in PEAK_SHAPES:
+            a, b = self.rand(m, k), self.rand(k, n)
+            mx.eval(a, b)
+            for _ in range(5):
+                t = time.perf_counter(); mx.eval(a @ b); p = max(p, 2 * m * k * n / (time.perf_counter() - t))
+        x, best = mx.zeros((1 << 28,), dtype=mx.float32), 1e9
+        mx.eval(x)
+        for _ in range(12):
+            t = time.perf_counter(); mx.eval(x.sum()); best = min(best, time.perf_counter() - t)
+        return p, (4 << 28) / best
+
+def load_endpoints(a):
+    """-> (list of endpoint dicts, min_frac). From --split-config JSON, else the single --split-host."""
+    cfg = getattr(a, "split_config", None)
+    if cfg:
+        j = json.load(open(cfg))
+        eps = [{"streams": 2, "prior_rate": 1.0, "bwlimit_kbps": 0, **e} for e in j["endpoints"]]
+        return eps, float(j.get("min_frac", getattr(a, "split_min_frac", 0.15)))
+    return [dict(name=a.split_host.split("@")[-1], host=a.split_host, root=a.split_remote, streams=getattr(a, "split_streams", 4), prior_rate=1.0, bwlimit_kbps=0, ssh_cipher=getattr(a, "split_cipher", None) or None)], float(getattr(a, "split_min_frac", 0.15))
+
+def _calls_of(events: list) -> list:
+    calls = {}
+    for ev in events:
+        if ev[0] == "tool_start":
+            calls[ev[1]] = [ev[3], ""]
+        elif ev[0] == "tool_args":
+            calls[ev[1]][1] += ev[2]
+    out = []
+    for _, (name, args) in sorted(calls.items()):
+        try:
+            out.append((name, json.loads(args or "{}")))
+        except ValueError:
+            out.append((name, ("<bad json>", args)))
+    return out
+
+def bench_log_invalid(leg_dir):
+    """Columns whose matrix_bench markdown row in bench.log reads INVALID (cell-level markers)."""
+    out, f = {}, os.path.join(leg_dir, "bench.log")
+    if os.path.exists(f):
+        for line in open(f, errors="replace"):
+            if "| INVALID |" in line:
+                for prefix, col in BENCH_ROW_COL:
+                    if prefix in line:
+                        out[col] = line.split("(")[-1].rstrip(" |)\n")[:120] if "(" in line else "INVALID"
+    return out
+
+def wait_up(proc, t_max=900):
+    t0 = time.time()
+    while time.time() - t0 < t_max:
+        if proc.poll() is not None:
+            raise SystemExit(f"server exited rc={proc.returncode}")
+        try:
+            urllib.request.urlopen(URL + "/health", timeout=3).read()
+            return time.time() - t0
+        except Exception:
+            time.sleep(2)
+    raise SystemExit("server did not come up")
+
+def slots_of(path: str):
+    """server slots of the leg that produced report `path` (health.json 'slots', else the srv.log banner 'slots N'), None = unknown"""
+    ldir = os.path.dirname(os.path.dirname(os.path.abspath(path))) if path else ""
+    try:
+        h = json.load(open(os.path.join(ldir, "health.json")))
+        if isinstance(h, dict) and isinstance(h.get("slots"), int):
+            return h["slots"]
+    except (OSError, ValueError):
+        pass
+    try:
+        mm = re.search(r"\bslots\s+(\d+)\b", open(os.path.join(ldir, "srv.log"), errors="replace").read())
+        return int(mm.group(1)) if mm else None
+    except OSError:
+        return None
+
+def fill(p, sid, N):
+    """synthetic caches as if N tokens had been prefilled (random rows); the next real token is at position N"""
+    s = p.sess[sid]
+    dt = {"bf16": torch.bfloat16, "f32": torch.float32, "f16": torch.float16}[a.dtype]
+    gen = torch.Generator(device=a.device).manual_seed(7)
+    D = cfg["hidden_size"]
+    for n in g.nodes:
+        if not n.state: continue
+        st = s["ex"].state[n.state]
+        if n.block == "attn_mla":
+            R, P = n.params["kv_lora"], n.params["rope_dim"]
+            k = torch.empty(N + 1 + 64, R + P, dtype=dt, device=a.device)
+            k[:N].normal_(generator=gen)
+            st.update(k=k, n=N)
+        elif n.block == "attn_swa_pool":
+            r, hd, Wn = n.params["ratio"], n.params["head_dim"], n.params["window"]
+            np_ = N // r
+            pl = torch.empty(N // r + 8 + 1, hd, dtype=dt, device=a.device); pl[:np_].normal_(generator=gen)
+            st.update(ring=torch.randn(Wn - 1, hd, dtype=dt, device=a.device, generator=gen), n=N, px=torch.randn(N - np_ * r, D, dtype=torch.float32, device=a.device, generator=gen),
+                      pool=pl, np=np_)
+    s["pos"] = N
+
+def canonical_names(pack, names) -> dict:
+    """graph name -> canonical name, for the graph names that are not canonical (a GGUF graph asks for blk.N.*; weights.source resolves it
+    to the canonical tensor, whose .name is canonical); {} when the core source cannot open the pack"""
+    try:
+        from kyojin_core.add import source, wire
+        ws = wire.open_ws(pack, source.read_config(pack, source.detect_format(pack)))
+        out = {}
+        for n in names:
+            if n in ws:
+                c = getattr(ws.get(n), "name", None)
+                if c and c != n:
+                    out[n] = c
+        return out
+    except Exception:                                            # noqa: BLE001
+        return {}
+
+def adjust_long_ctx_ceiling(fp16_ceil_tps: float, bw_gbps: float, weight_gb: float | None, ctx_tokens: int,
+                            *, kv_format: str | None = None, kv_bytes_per_tok: float | None = None,
+                            head_dim: int = 128, sparse_ratio: float = 1.0) -> float:
+    """Adjust an fp16-assumed long-ctx BW ceiling when compressed/TQ/sparse KV is active."""
+    if fp16_ceil_tps <= 0 or bw_gbps <= 0 or ctx_tokens <= 0:
+        return fp16_ceil_tps
+    factor = kv_compression_factor(kv_format, head_dim) * max(0.0, float(sparse_ratio))
+    if kv_bytes_per_tok is not None and weight_gb is not None and weight_gb > 0:
+        adj = decode_bw_ceiling(bw_gbps, weight_gb, ctx_tokens, kv_bytes_per_tok=kv_bytes_per_tok, sparse_ratio=sparse_ratio)
+        return adj if adj is not None else fp16_ceil_tps
+    if factor >= 0.999 or weight_gb is None or weight_gb <= 0:
+        return fp16_ceil_tps
+    total_fp16_b = (bw_gbps * 1e9) / fp16_ceil_tps
+    wt_b = weight_gb * 1e9
+    if total_fp16_b <= wt_b:
+        return fp16_ceil_tps
+    kv_fp16_b = total_fp16_b - wt_b
+    return (bw_gbps * 1e9) / (wt_b + kv_fp16_b * factor)
+
+def scan_repo(root: Path | str, use_git: bool = True) -> Dict[str, object]:
+    """Scan kernel sources and return structured per-family + total counts."""
+    root_path = Path(root).resolve()
+    table: Dict[str, collections.Counter] = collections.defaultdict(collections.Counter)
+    other_files: List[str] = []
+
+    for rel in collect_files(root_path, use_git=use_git):
+        fam = classify_family(rel)
+        full = root_path / rel
+        if is_cuda_source(rel):
+            text = _read_text(full)
+            n = len(_GLOBAL_RE.findall(text))
+            loc = text.count("\n") + (1 if text and not text.endswith("\n") else 0)
+            table[fam]["cuda_f"] += 1
+            table[fam]["cuda"] += n
+            table[fam]["cuda_loc"] += loc
+            if fam == "other":
+                other_files.append(rel)
+        elif is_hip_source(rel):
+            text = _read_text(full)
+            n = len(_GLOBAL_RE.findall(text))
+            loc = text.count("\n") + (1 if text and not text.endswith("\n") else 0)
+            table[fam]["hip_f"] += 1
+            table[fam]["hip"] += n
+            table[fam]["hip_loc"] += loc
+            if fam == "other":
+                other_files.append(rel)
+        elif rel.endswith(".py"):
+            text = _read_text(full)
+            n_triton = text.count("@triton.jit")
+            n_mlx = len(_METAL_KERNEL_RE.findall(text))
+            loc = text.count("\n") + (1 if text and not text.endswith("\n") else 0)
+            if n_triton:
+                table[fam]["triton_f"] += 1
+                table[fam]["triton"] += n_triton
+                table[fam]["triton_loc"] += loc
+            if n_mlx:
+                table[fam]["mlx_f"] += 1
+                table[fam]["mlx"] += n_mlx
+                table[fam]["mlx_loc"] += loc
+            if (n_triton or n_mlx) and fam == "other":
+                other_files.append(rel)
+
+    totals: collections.Counter = collections.Counter()
+    families_out: Dict[str, Dict[str, int]] = {}
+    keys = ("cuda_f", "cuda", "cuda_loc", "hip_f", "hip", "hip_loc",
+            "triton_f", "triton", "triton_loc", "mlx_f", "mlx", "mlx_loc")
+    for fam in sorted(table):
+        c = table[fam]
+        totals.update(c)
+        families_out[fam] = {k: int(c[k]) for k in keys}
+
+    return {
+        "root": str(root_path),
+        "families": families_out,
+        "totals": {k: int(totals[k]) for k in keys},
+        "other": sorted(other_files),
+    }
+
+def reuse_experts(pack, lp, key):
+    """All routed-expert tensors of block prefix `lp` from a finished pack dir (index.json or a single model.safetensors); lazy mx arrays."""
+    if pack not in _REUSE_IX:
+        ip = f"{pack}/model.safetensors.index.json"
+        _REUSE_IX[pack] = json.load(open(ip))["weight_map"] if os.path.exists(ip) else None
+    ix, out, by = _REUSE_IX[pack], {}, defaultdict(list)
+    pre = lp + key
+    if ix is None:
+        d = mx.load(f"{pack}/model.safetensors")
+        return {k: v for k, v in d.items() if k.startswith(pre)}
+    for k, f in ix.items():
+        if k.startswith(pre):
+            by[f].append(k)
+    for f, ks in by.items():
+        d = mx.load(f"{pack}/{f}")
+        out.update({k: d[k] for k in ks})
+    assert out, f"--reuse-pack {pack}: no expert tensors under {pre}"
+    return out
+
+class RunnerAdapter:
+    """GraphRunner (kyojin_core.add.wire) -> gate adapter. Chunked teacher-forced logits over one cache.
+    The executor is called here with head_rows="all": GraphRunner._run leaves the default ("last") and a graph with a row_select node
+    (ERNIE, DeepSeek-V4) would then return ONE row per chunk. max_ctx: attention buffers are sized for the prompt (+64) as the session pool does."""
+
+    def __init__(self, runner, tokenize, chunk=512, set_max_ctx=False):
+        self.r, self.tokenize, self.chunk, self.set_max_ctx = runner, tokenize, int(chunk), set_max_ctx
+
+    def _run(self, cache, ids):
+        r = self.r
+        r.ex.state = cache.states
+        out = r.ex.run(tokens=r.to_dev(list(ids)), pos=r.to_dev(list(range(cache.pos, cache.pos + len(ids)))), head_rows="all")["logits"]
+        cache.pos += len(ids)
+        out = np.asarray(r.to_np(out), dtype=np.float32)
+        if out.size % len(ids):
+            raise RuntimeError("logits of %d values for %d positions" % (out.size, len(ids)))
+        return out.reshape(len(ids), -1)
+
+    def logits(self, ids):
+        ids = list(ids)
+        if not ids: raise ValueError("empty prompt")
+        if getattr(self, "topk", 0) and len(ids) * 4 * self._vocab() > (2 << 30): return self._logits_topk(ids)
+        c = self.r.make_cache()
+        if self.set_max_ctx:
+            for st in c.states.values():
+                if isinstance(st, dict): st["max_ctx"] = len(ids) + 64
+        out = None
+        try:
+            import torch; guard = torch.no_grad()
+        except ImportError:
+            import contextlib; guard = contextlib.nullcontext()
+        with guard:
+            for a in range(0, len(ids), self.chunk):
+                part = self._run(c, ids[a:a + self.chunk])
+                if out is None: out = np.empty((len(ids), part.shape[1]), np.float32)     # one [N, V] buffer, no list + concatenate copy
+                if part.shape[1] != out.shape[1]: raise RuntimeError("vocab changed between chunks")
+                out[a:a + len(part)] = part
+        return out
+
+def graph_us(fn, reps=4):
+    s = torch.cuda.Stream()
+    s.wait_stream(torch.cuda.current_stream())
+    with torch.cuda.stream(s):
+        for _ in range(2):
+            fn()
+    torch.cuda.current_stream().wait_stream(s)
+    g = torch.cuda.CUDAGraph()
+    with torch.cuda.graph(g):
+        for _ in range(reps):
+            fn()
+    g.replay(); torch.cuda.synchronize()
+    e0, e1 = torch.cuda.Event(enable_timing=True), torch.cuda.Event(enable_timing=True)
+    best = 1e9
+    for _ in range(5):
+        e0.record(); g.replay(); e1.record(); torch.cuda.synchronize()
+        best = min(best, e0.elapsed_time(e1) * 1000 / reps)
+    return best
+
+def build_rows(res):
+    rows = []
+    for a in sorted(res):
+        st = res[a]
+        for bt in st["band_turns"]:
+            w, c = st["turns"][bt["turn"]], bt.get("cold") or {}
+            P, ca = w["prompt_tokens"], w["cached_tokens"]
+            suf = (P - ca) if P else None
+            row = dict(agent=a, band=bt["band"], turn=bt["turn"], prompt_tokens=P, cached_tokens=ca, cached_frac=(ca / P if P else None),
+                       warm_ttft=w["ttft"], cold_ttft=c.get("ttft"), cold_cached_tokens=c.get("cached_tokens"), cold_prompt_tokens=c.get("prompt_tokens"),
+                       speedup=(c["ttft"] / w["ttft"] if c.get("ttft") and w["ttft"] else None), suffix_tokens=suf,
+                       warm_prefill_tok_s=(suf / w["ttft"] if suf and w["ttft"] else None),
+                       cold_prefill_tok_s=(c["prompt_tokens"] / c["ttft"] if c.get("ttft") and c.get("prompt_tokens") else None),
+                       decode_tok_s=w["decode_tok_s"], first_diff=(first_diff(bt["warm_text"], c["text"]) if "text" in c else "n/a"),
+                       warm_sha=hashlib.sha256(bt["warm_text"].encode()).hexdigest()[:16], cold_sha=c.get("sha"), error=c.get("error"))
+            cs = bt.get("cases") or {}
+            if "edit" in cs:
+                row["edit"] = dict(cs["edit"], cold_ttft=c.get("ttft"), speedup=(c["ttft"] / cs["edit"]["ttft"] if c.get("ttft") else None))
+            if "compact" in cs:
+                cc = bt.get("compact_cold") or {}
+                row["compact"] = dict(cs["compact"], cold_ttft=cc.get("ttft"), cold_cached_tokens=cc.get("cached_tokens"))
+            rows.append(row)
+    return rows
+
+def free_ram_gib():
+    try:
+        if sys.platform == "darwin":
+            txt = subprocess.run(["vm_stat"], capture_output=True, text=True, timeout=5).stdout
+            page = int(re.search(r"page size of (\d+)", txt).group(1))
+            pages = sum(int(re.search(rf"Pages {k}:\s+(\d+)", txt).group(1)) for k in ("free", "inactive", "speculative"))
+            return round(pages * page / 2 ** 30, 1)
+        with open("/proc/meminfo", encoding="ascii") as fh:
+            return round(int(re.search(r"MemAvailable:\s+(\d+)", fh.read()).group(1)) / 2 ** 20, 1)
+    except (OSError, subprocess.SubprocessError, AttributeError):
+        return None
+
+def need(kind, T, P, key_bytes=2.0, value_bytes=2.0):
+    """(score flops, value flops, KV bytes) of one call"""
+    if kind in ("full", "window"):
+        w = WINDOW if kind == "window" else 0
+        n, H, d = pairs(T, P, w), GQA["n_head"], GQA["head_dim"]
+        rows = min(P + T, (w + T) if w else P + T)
+        return 2 * n * H * d, 2 * n * H * d, rows * GQA["n_kv"] * d * (key_bytes + value_bytes)
+    if kind.startswith("latent"):
+        w = WINDOW if kind == "latent-window" else 0
+        n, H, R, rp, S = pairs(T, P, w), LAT["n_head"], LAT["kv_lora"], LAT["rope_dim"], min(P + T, w + T) if w else P + T
+        absorbed = (2 * n * H * (R + rp) + 2 * T * H * NOPE * R, 2 * n * H * R + 2 * T * H * VD * R)
+        heads = (2 * n * H * (NOPE + rp) + 2 * S * H * NOPE * R, 2 * n * H * VD + 2 * S * H * VD * R)
+        return *min(absorbed, heads, key=sum), S * (R + rp) * key_bytes
+    if kind == "sparse":
+        H, D = SPARSE["heads"], SPARSE["dim"]
+        n = pairs(T, P, SPARSE["win"]) + T * min(SPARSE["topk"], (P + T) // 4)
+        return 2 * n * H * D, 2 * n * H * D, (SPARSE["win"] + T + (P + T) // 4) * D * 2
+    n, d = T * LIN["hv"], LIN["d"]                      # delta rule: prediction and update | read-out; rows q k v
+    return 4 * n * d * d, 2 * n * d * d, T * (2 * LIN["hk"] + LIN["hv"]) * d * 2
+
+def is_flag_spec(spec: str) -> bool:
+    """True if spec is empty, 'default'/'base'/'none', or comma/space-separated KEY=VAL flags."""
+    s = (spec or "").strip()
+    if not s or s.lower() in ("default", "base", "none", "off"):
+        return True
+    parts = [p.strip() for p in s.replace(",", " ").split() if p.strip()]
+    return bool(parts) and all("=" in p and p.split("=", 1)[0].startswith("KYOJIN_") for p in parts)
+
+def main(argv: Iterable[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Count Kyojin V2 kernel files and sites per op family and backend."
+    )
+    parser.add_argument(
+        "root",
+        nargs="?",
+        default=str(Path(__file__).resolve().parents[1]),
+        help="Repository root to scan (default: repo containing this script).",
+    )
+    parser.add_argument("--json", action="store_true", help="Emit JSON instead of Markdown.")
+    parser.add_argument("--no-git", action="store_true", help="Walk filesystem instead of git ls-files.")
+    args = parser.parse_args(list(argv) if argv is not None else None)
+
+    report = scan_repo(args.root, use_git=not args.no_git)
+    if args.json:
+        print(json.dumps(report, indent=2, sort_keys=True))
+    else:
+        print(format_markdown(report))
+    return 0
+
+def _run(arm):
+    st = st0.rebuild()
+    st.prefill(PROMPT); mx.synchronize()
+    t, ws, toks = 1234, [], []
+    if arm == "sync":
+        for _ in range(N):
+            a = time.perf_counter(); t = int(st.step_argmax([t])); ws.append(time.perf_counter() - a); toks.append(t)
+    elif arm == "pipe":                                      # compiled graph: the server's launch_argmax loop (one step ahead)
+        pend = st.launch_argmax(t)
+        for i in range(N):
+            a = time.perf_counter()
+            la = st.launch_argmax(pend) if i + 1 < N else None
+            u = int(pend.item())
+            ws.append(time.perf_counter() - a); toks.append(u); pend = la
+    elif arm in ("rows1", "plain"):                          # the spec engine's plain stretch: launch_rows1 (rows="all", taps if aux) / launch_plain (no taps), one step ahead
+        lf = st.launch_rows1 if arm == "rows1" else st.launch_plain
+        pend = lf(t)
+        pend = pend[0] if isinstance(pend, tuple) else pend
+        for i in range(N):
+            a = time.perf_counter()
+            la = lf(pend) if i + 1 < N else None
+            la = la[0] if isinstance(la, tuple) else la
+            u = int(pend.reshape(-1)[0].item())
+            ws.append(time.perf_counter() - a); toks.append(u); pend = la
+    elif arm.startswith("v") and arm[1:].isdigit():          # vN: a verify round of N rows (rows="all" argmax), ms per ROUND; tokens = last row's argmax per round
+        R = int(arm[1:])
+        for _ in range(N):
+            a = time.perf_counter(); out = st.verify_argmax([t] + [(t + 7 * j) % 30000 + 1000 for j in range(R - 1)]); ws.append(time.perf_counter() - a)
+            out = out[0] if isinstance(out, tuple) else out
+            t = int(out[0]); toks.append(t)
+    else:
+        raise SystemExit(f"unknown arm {arm!r} (sync | pipe | vN)")
+    w = sorted(ws[4:])
+    return w[len(w) // 2] * 1e3, toks
+
+def _case(node, shape, T, dt, rf, ff, truth=None):
+    a, b = rf(), ff()
+    r = dict(node=node, shape=shape, T=T, dtype=str(dt).replace("torch.", ""), rel_err=rel(b, a), ref_ms=round(bench(rf), 4), fuse_ms=round(bench(ff), 4))
+    if truth is not None:
+        r["rel_err_vs_f32_truth"] = rel(b, truth())
+        r["ref_rel_err_vs_f32_truth"] = rel(a, truth())
+    r["speedup"] = round(r["ref_ms"] / r["fuse_ms"], 2)
+    gr, gf = graph_ms(rf), graph_ms(ff)
+    if gr and gf:
+        r.update(ref_graph_ms=round(gr, 4), fuse_graph_ms=round(gf, 4))
+    res.append(r)
+    print(json.dumps(r), flush=True)
+
+def _pack(fmt, K, N):
+    def r(*s, dt=np.uint8):
+        return rng.integers(0, 256, size=s, dtype=np.uint8) if dt == np.uint8 else rng.integers(0, 2**31, size=s, dtype=np.int64).astype(np.uint32)
+    if fmt in FP.FORMATS8:
+        meta = np.full((N, K // 32), 0x2C00, np.uint16).view(np.float16) if fmt != "fp8" else None
+        return FP.Pack(fmt, N, K, r(N, K), meta=meta, gscale=np.ones(N, np.float32))
+    if fmt == "q4_k":                                          # nibble pack, 4 meta words per 256-super-block, the last = half2(d, dmin)
+        meta = r(N, K // 256 * 4, dt=np.uint32) & np.uint32(0x3F3F3F3F)
+        meta.reshape(N, -1, 4)[..., 3] = np.uint32(0x2C002C00)
+        return FP.Pack(fmt, N, K, r(N, K // 2), meta=meta)
+    if fmt in FP.FORMATSK:
+        ex = {}
+        if FP.K_HI_WORDS[fmt]:
+            ex["hi"] = r(N, K // 32 * FP.K_HI_WORDS[fmt], dt=np.uint32)
+        meta = r(N, K // 256 * FP.K_META_WORDS[fmt], dt=np.uint32) & np.uint32(0x3F3F3F3F)
+        meta.reshape(N, -1, FP.K_META_WORDS[fmt])[..., -1] = np.uint32(0x2C002C00)     # the d (fp16) word: small finite
+        return FP.Pack(fmt, N, K, r(N, K // 32 * FP.K_QS_BYTES[fmt]), meta=meta, extra=ex)
+    if fmt == "nvfp4":
+        return FP.Pack(fmt, N, K, r(N, K // 2), meta=(np.full((N, K // 32), 0x3838, np.uint16)), gscale=1.0)
+    if fmt == "mxfp4":
+        return FP.Pack(fmt, N, K, r(N, K // 2), meta=np.full((N, K // 32), 120, np.uint8))
+    raise ValueError(fmt)
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("sens"); ap.add_argument("--mass-dir", required=True); ap.add_argument("--baseline", required=True); ap.add_argument("--budget-gb", type=float, required=True)
+    ap.add_argument("--bits"); ap.add_argument("--mass-kind", default="gate", choices=("count", "gate", "gate2")); ap.add_argument("--mass-floor", type=float, default=0.1)
+    ap.add_argument("--baseline-kl", type=float); ap.add_argument("--fixed-gb", type=float); ap.add_argument("--pessimism", type=float, default=0.0); ap.add_argument("--base-strategy")
+    ap.add_argument("--no-equal-size", dest="equal_size", action="store_false"); ap.add_argument("--out", required=True); ap.add_argument("--strategy-out")
+    a = ap.parse_args()
+    a.merge_gap = 0
+    c = PB.compare_plans(json.load(open(a.sens)), a, PB.load_mass(a.mass_dir, a.mass_kind, a.mass_floor))
+    json.dump(c["expert_bits"], open(a.out, "w"))
+    if a.strategy_out: json.dump(c["strategy"], open(a.strategy_out, "w"), indent=1)
+    print(f"per-layer {c['per_layer']['total_gb']:.3f} GB KL {c['per_layer']['expected_kl']}; per-expert {c['per_expert']['total_gb']:.3f} GB KL {c['per_expert']['expected_kl']}; "
+          f"{sum(len(v) for v in c['expert_bits'].values())} experts off their layer mode in {len(c['expert_bits'])} layers -> {a.out}")
+
+def proc_mem(pid):
+    """macOS: (phys_footprint, resident, lifetime_max_phys_footprint) bytes of `pid` (libproc proc_pid_rusage, RUSAGE_INFO_V4); the
+    footprint counts the process's unified-memory (Metal) buffers too. Elsewhere: (None, VmRSS, VmHWM) from /proc. None if unreadable"""
+    try:
+        if sys.platform == "darwin":
+            import ctypes
+            import struct
+            buf = ctypes.create_string_buffer(512)
+            if ctypes.CDLL("/usr/lib/libproc.dylib").proc_pid_rusage(int(pid), 4, buf) != 0:
+                return None
+            u = lambda off: struct.unpack_from("<Q", buf.raw, off)[0]      # noqa: E731  (rusage_info_v4 offsets)
+            return u(72), u(64), u(240)
+        kv = dict(ln.split(":", 1) for ln in open(f"/proc/{int(pid)}/status") if ":" in ln)
+        kb = lambda k: int(kv[k].split()[0]) * 1024 if k in kv else None    # noqa: E731
+        return None, kb("VmRSS"), kb("VmHWM")
+    except (OSError, ValueError, AttributeError):
+        return None
+
+def _stop_resident(srv: dict, cell: dict) -> dict:
+    srv["mem"].stop()
+    stop = stop_server(srv["proc"], float(cell["stop_timeout_s"]))
+    srv["srv_log"].close()
+    return {"stop": stop, "wall_s": round(time.monotonic() - srv["t0"], 1), "peak_rss_gb": round(srv["mem"].peak_rss_kb / 2 ** 20, 2),
+            "peak_gpu_mib": srv["mem"].peak_gpu_mib, "ready_s": srv["ready_s"], "model": srv["model"], "cells": srv["cells_run"]}
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("cmd", choices=["record", "check", "list"])
+    ap.add_argument("engine", choices=sorted(ADAPTERS))
+    ap.add_argument("--only", nargs="*")
+    ap.add_argument("--declared", default=str(GOLDEN / "declared.json"))
+    a = ap.parse_args()
+    if a.cmd == "list":
+        print("\n".join(SCENARIOS))
+        return 0
+    if a.cmd == "record":
+        record(a.engine, a.only)
+        return 0
+    diffs, hits = compare(a.engine, a.only, load_declared(a.declared))
+    for p, why in hits:
+        print(f"declared  {p}: {why}")
+    if not diffs:
+        print(f"IDENTICAL ({a.engine}, golden {json.loads((GOLDEN / f'parity_{a.engine}.json').read_text())['sha']})")
+        return 0
+    for p, want, got in diffs:
+        print(f"DIFF {p}\n   golden {json.dumps(want)[:300]}\n   got    {json.dumps(got)[:300]}")
+    print(f"{len(diffs)} diffs")
+    return 1
+
+class Mlx:
+    def __init__(self, p, ctx, users):
+        os.environ.setdefault("KYOJIN_MAC_SPEC", "0")
+        from kyojin_core.backends import mlx_buffers
+        mlx_buffers.apply()
+        import mlx.core as mx
+        from kyojin_core import device
+        from kyojin_core.engine import state_kinds  # noqa: F401
+        from kyojin_core.server.mlx_engine import stepper_builder
+        from kyojin_core.server.mlx_meta import load_meta
+        device.install("mlx")
+        meta = load_meta(p)
+        fac, _ = stepper_builder(str(meta.cfg.get("model_type")))
+        self.mx, self.first = mx, fac(meta.path, meta.cfg, cap=ctx, chunk=8192)()
+        self.name = f"MLX, chunk {getattr(self.first, 'chunk', 8192)}"
+
+    def finite(self, o):
+        mx = self.mx
+        return mx.isfinite(o).all() if isinstance(o, mx.array) and mx.issubdtype(o.dtype, mx.floating) else None
+
+    def host(self, fs):
+        return self.mx.stack(fs).tolist() if fs else []
+
+    def out(self, y):
+        import numpy as np
+        import torch
+        return torch.from_numpy(np.array(y.astype(self.mx.float32)))
+
+    def prompt(self, ids):
+        s = self.first.rebuild()
+        return s, self.out(s.prefill(list(ids))).reshape(-1, self.vocab)[-1]
+
+    def users(self, toks):
+        from kyojin_core.backends import mlx_batch_decode as BD
+        if len(toks) == 1:
+            (s, t), = toks.items()
+            return {s: self.out(s.step([t])).reshape(-1, self.vocab)[-1]}
+        y = BD.batch_step(list(toks), list(toks.values()))
+        y = self.out(y[1]).reshape(len(toks), -1)                # (tokens, logits)
+        return dict(zip(toks, y))
+
+    def rows(self, s, ids):
+        return self.out(s.verify_rows(list(ids))).reshape(-1, self.vocab)[-1]
+
+    def close(self, s):
+        pass
+
+def build(root, count_tokens=None, long_tokens=8000):
+    out = {"prose": [(f"prose{i}", q) for i, q in enumerate(PROSE)], "code": [(f"code{i}", q) for i, q in enumerate(CODE)], "edit": [], "tool": [], "summ": []}
+    for i, f in enumerate(EDIT_FILES):
+        src = open(os.path.join(root, f)).read()
+        old = _first_symbol(src)
+        new = _camel(old)
+        out["edit"].append((f"edit{i}", f"Here is the file {f}:\n\n```python\n{src}```\n\nRename `{old}` to `{new}` everywhere it is used in this file and add a one-line comment above its definition. "
+                                        f"Return the complete changed file in a single python code block, nothing else."))
+    for i, r in enumerate(TOOL_REQ):
+        out["tool"].append((f"tool{i}", TOOL_SYS + "Request: " + r))
+    for i, f in enumerate(SUMM_FILES):
+        s = open(os.path.join(root, f)).read()
+        out["summ"].append((f"summ{i}", f"Document:\n\n{s}\n\nSummarise this document in 5 bullet points. Each bullet must include one short verbatim quote from the document in double quotes."))
+    if count_tokens is not None and long_tokens:
+        doc = long_doc(root, count_tokens, long_tokens)
+        out["edit_long"] = [(n + "_L", "Context, other files of the project (for reference only):\n\n" + doc + "\n\n=====\n\n" + q) for n, q in out["edit"]]
+        out["tool_long"] = [(n + "_L", "Project context:\n\n" + doc + "\n\n=====\n\n" + q) for n, q in out["tool"]]
+    return out
+
+def make_hidden(head_w, n_random, n_prompts, prompt_len, seed=1):
+    """random N(0,1) rows + prompt-like rows: smoothed walks over head rows (a tied-embedding stand-in), rmsnorm'd."""
+    g = torch.Generator().manual_seed(seed)
+    H = head_w.shape[1]
+    rnd = torch.randn(n_random, H, generator=g)
+    rows = []
+    for _ in range(n_prompts):
+        ids = torch.randint(0, head_w.shape[0], (prompt_len,), generator=g)
+        e = head_w[ids].float()
+        e = 0.5 * e + 0.5 * torch.cumsum(e, 0) / torch.arange(1, prompt_len + 1)[:, None]
+        rows.append(e)
+    p = torch.cat(rows)
+    p = p / p.pow(2).mean(-1, keepdim=True).sqrt().clamp_min(1e-6)
+    return torch.cat([rnd, p])
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--root", action="append", default=None)
+    ap.add_argument("--scoreboard", default=os.path.join(HW, "state", "SCOREBOARD.md"))
+    ap.add_argument("-o", "--out", default=os.path.join(HW, "state", "ROOF.md"))
+    a = ap.parse_args(argv)
+    roots = a.root or [os.path.join(HW, d) for d in ("roof/json", "raw", "optable", "scratch-mac-pfb/json")]
+    profs = load_profiles([r for r in roots if os.path.isdir(r)])
+    text = render(profs, served_cells(a.scoreboard), "python tools/roof_table.py")
+    open(a.out, "w").write(text)
+    print(f"{len(profs)} profiles -> {a.out} ({text.count(chr(10))} lines)")
+
+def _ledger(rng, i):
+    n = 8
+    keys = [f"{ab._NODE_PREFIXES[j % 10]}_{i:03d}_{j}" for j in range(n)]
+    vals = {k: rng.randint(12, 489) for k in keys}
+    a, b = rng.sample(keys, 2)
+    op = rng.choice("+-")
+    body = "\n".join(f"  {k} = {vals[k]}" for k in keys)
+    ans = vals[a] + vals[b] if op == "+" else vals[a] - vals[b]
+    return f"Ledger:\n{body}\n\nCompute {a} {op} {b}. {_TAIL}", ans
+
+def main(argv=None):
+    ap = argparse.ArgumentParser()
+    ap.add_argument("pack")
+    ap.add_argument("--json", action="store_true")
+    a = ap.parse_args(argv)
+    mt, g = load_graph(a.pack)
+    r = dict(pack=a.pack, model_type=mt, **census(g))
+    if a.json:
+        print(json.dumps(r))
+        return 0
+    print(f"{mt}: nodes {r['nodes']} {r['by_class']}")
+    print(f"  fusion: prologue -{r['fuse_prologue']} epilogue -{r['fuse_epilogue']} moe_route -{r['fuse_moe_route']}"
+          f" -> nodes {r['nodes_after_fusion']} glue {r['glue_after_fusion']}")
+    print(f"  glue top: {r['glue_top']}")
+    return 0
+
+def _gate_device(cell: dict) -> str:
+    """the cell's own server device (the tower must be gated where it serves); rocm = torch's cuda device on a ROCm build"""
+    vg = cell.get("vision_gate") or {}
+    if vg.get("device"):
+        return str(vg["device"])
+    sv = shlex.split(str(cell.get("serve") or ""))
+    dev = sv[sv.index("--device") + 1] if "--device" in sv[:-1] else "cpu"
+    return "cuda" if dev == "rocm" else dev
+
+def _tabled(rel, node, funcs, imports):
+    """functions listed in a module-level dispatch table (`T = {key: ((rows, mod.kernel), ...)}`) that `node` names"""
+    used = {n.id for n in _walk(node) if isinstance(n, ast.Name)}
+    out = []
+    for a in _ast[os.path.join(PKG, rel + ".py")].body:
+        if not (isinstance(a, ast.Assign) and isinstance(a.value, ast.Dict) and any(getattr(t, "id", None) in used for t in a.targets)):
+            continue
+        for v in (x for val in a.value.values for x in _walk(val)):
+            if isinstance(v, ast.Attribute) and isinstance(v.value, ast.Name) and v.value.id in imports.get(rel, {}):
+                base, orig = imports[rel][v.value.id]
+                target = _module_rel(rel, f"{base}.{orig}" if base and orig else orig or base)
+                out += [c for c in funcs.get(v.attr, []) if c[0] == target and c[1] == v.attr]
+            elif isinstance(v, ast.Name):
+                out += [c for c in funcs.get(v.id, []) if c[0] == rel and c[1] == v.id]
+    return out
+
+def run_level(a, n: int, salt: int) -> dict:
+    run = Run(a, system_prompt(a, salt))
+    threads = []
+    for sid in range(n):
+        compact = sid % COMPACT_EVERY == COMPACT_EVERY - 1
+        threads.append(threading.Thread(target=run.compaction if compact else run.chat, args=(sid, salt), daemon=True))
+    ram = Ram(a.server_pid)
+    ram.start()
+    t0 = time.perf_counter()
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    wall = time.perf_counter() - t0
+    ram.stop.set()
+    rows = run.rows
+    tokens = sum(r["completion_tokens"] for r in rows)
+    ttft = [r["ttft_s"] for r in rows]
+    rate = lambda kind: (sum(r["ok"] for r in rows if r["kind"] == kind), sum(r["kind"] == kind for r in rows))  # noqa: E731
+    compactions = sum(1 for sid in range(n) if sid % COMPACT_EVERY == COMPACT_EVERY - 1)
+    expected = 2 * a.rounds * (n - compactions) + compactions
+    s = {"sessions": n, "wall_s": round(wall, 2), "requests": len(rows), "failed": expected - sum(r["error"] is None for r in rows),
+         "tokens": tokens, "agg_tok_s": round(tokens / wall, 1), "user_tok_s_p50": percentile([r["decode_tok_s"] for r in rows], 50),
+         "ttft_p50_s": percentile(ttft, 50), "ttft_p99_s": percentile(ttft, 99), "ttft_max_s": percentile(ttft, 100),
+         "calls_ok": rate("call"), "answers_ok": rate("answer"), "compact_ok": rate("compact"),
+         "prompt_tokens": sum(r["prompt_tokens"] or 0 for r in rows), "cached_tokens": sum(r["cached_tokens"] or 0 for r in rows),
+         "reread_p50": percentile(reread(rows), 50), "reread_max": max(reread(rows), default=None),
+         "user_tok_s_wall_p50": percentile([r["completion_tokens"] / r["total_s"] for r in rows], 50),
+         "wired_gib": round(ram.wired, 1), "server_rss_gib": round(ram.rss, 1)}
+    s = {k: round(v, 2) if isinstance(v, float) else v for k, v in s.items()}
+    return {"summary": s, "rows": rows}
+
+def verdict(ref: dict, arm: dict, ppl_tol: float = 0.05, top1_min: float = 0.95) -> dict:
+    """ref / arm: {depth: (lp [n, V] float, ids [n])} + optional arm["passkey"] bool -> per-depth metrics and the verdict (numpy only)"""
+    import numpy as np
+    out, ok = {}, True
+    for d in sorted(k for k in ref if k != "passkey"):
+        if d not in arm:
+            continue
+        (lr, ids), (la, ids_a) = ref[d], arm[d]
+        assert np.array_equal(ids, ids_a), f"depth {d}: the arms scored different ids"
+        lr, la = lr.astype(np.float32), la.astype(np.float32)
+        # renormalise (stored fp16): log-softmax again so both rows are exact distributions
+        lr = lr - np.log(np.exp(lr - lr.max(-1, keepdims=True)).sum(-1, keepdims=True)) - lr.max(-1, keepdims=True)
+        la = la - np.log(np.exp(la - la.max(-1, keepdims=True)).sum(-1, keepdims=True)) - la.max(-1, keepdims=True)
+        n = np.arange(len(ids))
+        ppl_r, ppl_a = float(np.exp(-lr[n, ids].mean())), float(np.exp(-la[n, ids].mean()))
+        kl = (np.exp(lr) * (lr - la)).sum(-1)
+        top1 = float((lr.argmax(-1) == la.argmax(-1)).mean())
+        dppl = ppl_a / ppl_r - 1.0
+        good = dppl <= ppl_tol and top1 >= top1_min
+        ok &= good
+        out[int(d)] = {"ppl_ref": round(ppl_r, 4), "ppl": round(ppl_a, 4), "dppl": round(dppl, 4), "top1": round(top1, 4),
+                       "kl_mean": float(f"{kl.mean():.3e}"), "kl_p99": float(f"{np.percentile(kl, 99):.3e}"), "n": int(len(ids)), "pass": bool(good)}
+    if not out:
+        ok = False
+    if "passkey" in arm:
+        ok &= bool(arm["passkey"])
+    return {"depths": out, "passkey": arm.get("passkey"), "pass": bool(ok)}
+
+def op_and_keys(name: str, dev, classes: set, max_m: int, tuned_only: bool = False):
+    """-> (op, [key]) for an op name"""
+    if name == "fq_q8_0":
+        from kyojin_core.backends import foreign_quant_kernels as FQ
+        from kyojin_core.backends import gemm_tune as GT
+        op, b = FQ._route_op(dev), FQ.ROUTE_BUCKET
+        cls = sorted({(min(n, FQ.DEQUANT_TILE_N), k) for n, k in classes if k % 32 == 0})
+        tuned = [("q8_0", n, k, m, "tuned") for n, k in cls for m in range(1, max_m + 1) if GT.tuned_tn(n, m, k)]
+        return op, tuned + ([] if tuned_only else [("q8_0", n, k, m) for n, k in cls for m in range(b, max_m + 1, b)])
+    if name == "dense_gemm":
+        from kyojin_core.tune import dense_gemm as DG
+        op, b = DG.op_for(dev), DG.BUCKET
+        return op, [("float16", n, k, m) for n, k in sorted(classes) for m in range(b, max_m + 1, b)]
+    raise SystemExit(f"unknown op {name!r} (fq_q8_0 | dense_gemm)")
+
+def peak():
+    """best plain fp16 matmul over prompt shapes: one shape alone read 96 TFLOP/s on an M5 Ultra whose served MLP runs above 116"""
+    best = 0
+    for M, k, n in ((4096, 8192, 8192), (8192, 6656, 19968)):
+        if mx:
+            w = mx.random.normal((k, n)).astype(mx.float16)
+            mx.eval(w)
+        else:
+            w = torch.randn(k, n, device='cuda').half()
+        best = max(best, 2 * M * k * n / (be.time([lambda x: x @ w], be.rows(M, k), .4) * 1e-6) / 1e12)
+        w = None
+    return best
+
+def make(inf, outf, bits, seed, mul1=True):
+    g = torch.Generator(device="cuda").manual_seed(seed)
+    tr = torch.randint(-32768, 32767, (inf // 16, outf // 16, 16 * bits), dtype=torch.int16, device="cuda", generator=g)
+    suh = (torch.randn(inf, device="cuda", generator=g) * 0.5).half()
+    svh = (torch.randn(outf, device="cuda", generator=g) * 0.5).half()
+    m1 = torch.zeros(1, dtype=torch.int32, device="cuda") if mul1 else None
+    return LinearEXL3(None, inf, outf, suh=suh, svh=svh, trellis=tr, mul1=m1)
+
+def b_fp8blk(nr=4, un=2):
+    """grouped fp32-act GEMV on a block-128 scaled fp8 weight read in place (the ernie o_group: 8 x 1024 x 4096)"""
+    def mk(K, N):
+        from kyojin_core.backends.mlx_gemv32 import group_gemv_fp8blk
+        G = 8
+        w = mx.array(rng.integers(0, 127, size=(N, K // G), dtype=np.uint8))
+        sc = mx.array((rng.random((N // 128, K // G // 128)) * 0.02 + 0.001).astype(np.float32))
+        mx.eval(w, sc)
+        return (lambda x: group_gemv_fp8blk(x.astype(mx.float32), w, sc, G, nr=nr, un=un).astype(mx.float16)), w.nbytes + sc.nbytes
+    return mk
+
+def classify_flags(flags_a: dict[str, str | None], flags_b: dict[str, str | None]) -> str:
+    """'light'   every differing flag is read per request/step: flip on the warm server (<1 ms), alternate per request.
+    'rebuild' a differing flag is baked into captured graphs / compiled steppers: ONE server, in-place rebuild at each flip,
+              so run the arms in 3 blocks (A,B,A) instead of alternating (3 flips, not 2 per pair).
+    'restart' a differing flag is read at load time (KYOJIN_SPEC, KV_BITS, ...): ONE server restarted per block (A,B,A)."""
+    from kyojin_core.server import admin_flags as AF
+    keys = changed_flag_keys(flags_a, flags_b)
+    if any(k in AF.LOAD_TIME for k in keys):
+        return "restart"
+    if AF.needs_rebuild(keys):
+        return "rebuild"
+    return "light"
+
+def sorted_untuned(census: dict, untuned: dict) -> list:
+    """untuned lines heaviest first (lines no census row claims go last, in file order)"""
+    order, seen = [], set()
+    for r in census["shapes"]:
+        for ln in r["untuned"]:
+            if ln not in seen:
+                seen.add(ln)
+                order.append(ln)
+    return order + [ln for ln in untuned.values() if ln not in seen]
+
+def ref64(x, w, hc, eps, use_combine=True):
+    """the torch_ref math in fp64"""
+    import torch
+    T, H, D = x.shape
+    xf = x.double()
+    normed = xf * torch.rsqrt(xf.square().mean(-1, keepdim=True) + eps) * (1.0 + w["norm"].double().reshape(H, D))
+    nf = normed.reshape(T, H * D)
+    mix = torch.nn.functional.silu(nf @ w["down"].double().T / H)
+    up_g = torch.sigmoid(mix @ w["up"].double().T).reshape(T, H, D)
+    mixed = (up_g * normed).mean(1)
+    inj = 2.0 * torch.sigmoid(nf @ w["inject"].double().T / H)
+    return mixed, inj
+
+def head_bq(run, w_hf, need_hd=True):
+    """The head's BigQuant in the sliced run: state in work/head (stage files, scratch memmap); the shape is read from n.json (written by head_cap)."""
+    d = f"{run.work}/head"
+    meta = json.load(open(f"{d}/n.json"))
+    hd = None
+    if need_hd:
+        hd = finalize_H(mx.load(f"{d}/H.safetensors")["H"], meta["n"], run.nl, "head input")
+    a = run.a
+    return BigQuant(w_hf, hd, a.head_bits, run.nl, f"{d}/scratch.npy", a.head_chunk, a.head_sample_width, state_dir=f"{d}/state", shape=tuple(meta["shape"]))
+
+def step_advance(run, li):
+    t_layer = time.perf_counter()
+    d = blk_work(run, li)
+    units = [tuple(u) for u in json.load(open(f"{d}/capmeta.json"))["units"]]
+    state = run.load_state(li - 1)
+    blk = Block(run, li)
+    blk.cap.uninstall()
+    blk.cf = None
+    fp_out = mx.load(f"{d}/fp_out.safetensors")["fp_out"]
+    acc = Acc()
+    for u in units:
+        acc.add(load_unit(unit_file(run, li, u)))
+    if blk.leaf_mods:
+        log(f"block {li:2d} experts: per-expert rows min {acc.stat()['min_count']} max {acc.stat()['max_count']} topped up {acc.topup} mean proxy {np.mean([r_['proxy'] for r_ in acc.rows]):.4f}")
+    finish_block(run, blk, acc, state, fp_out, t_layer)
+    shutil.rmtree(d, ignore_errors=True)
+
+def run_warm_flag_ab(
+    base_url: str,
+    spec: CellSpec,
+    flags_a: dict[str, str | None],
+    flags_b: dict[str, str | None],
+    *,
+    min_pairs: int = 3,
+    max_pairs: int = 8,
+    z_thresh: float = 3.0,
+    min_effect_pct: float = 2.0,
+    tie_bound_pct: float = 1.5,
+) -> dict[str, Any]:
+    """Run counterbalanced interleaved pairs (A,B), (B,A), ... on ONE warm server."""
+    all_keys = set(flags_a.keys()) | set(flags_b.keys())
+    prompt_cache: dict[str, str] = {}
+
+    # 1 untimed warmup under A
+    flip_flags(base_url, flags_a, all_keys, reset_pc=True)
+    if spec.kind != "multi":
+        run_cell_once(base_url, spec, prompt_cache, pair_idx=0)
+
+    a_vals: list[float] = []
+    b_vals: list[float] = []
+    pairs_detail: list[dict[str, Any]] = []
+    flip_ms_total = 0.0
+    dec = Decision("CONTINUE", 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, "")
+
+    for p in range(1, max_pairs + 1):
+        order = ("A", "B") if (p % 2 == 1) else ("B", "A")
+        pair_rec: dict[str, Any] = {"pair": p, "order": "".join(order)}
+        for arm in order:
+            t_f = time.perf_counter()
+            f_res = flip_flags(base_url, flags_a if arm == "A" else flags_b, all_keys, reset_pc=(spec.kind in ("prefill", "multi", "mixed")))
+            flip_ms_total += (time.perf_counter() - t_f) * 1e3
+            val, extra = run_cell_once(base_url, spec, prompt_cache, pair_idx=p)
+            pair_rec[arm] = {"val": round(val, 3), "rebuilt": f_res.get("rebuilt", False), **extra}
+        a_vals.append(pair_rec["A"]["val"])
+        b_vals.append(pair_rec["B"]["val"])
+        pairs_detail.append(pair_rec)
+        dec = decide_pairs(
+            a_vals, b_vals,
+            min_pairs=min_pairs, max_pairs=max_pairs,
+            z_thresh=z_thresh, min_effect_pct=min_effect_pct, tie_bound_pct=tie_bound_pct,
+        )
+        print(
+            f"[fast_ab] pair {p}/{max_pairs} ({pair_rec['order']}): "
+            f"A={pair_rec['A']['val']:.2f} B={pair_rec['B']['val']:.2f} "
+            f"med={dec.med_delta_pct:+.2f}% noise={dec.pair_noise_pct:.2f}% -> {dec.status}",
+            flush=True,
+        )
+        if dec.status != "CONTINUE":
+            break
+
+    return {
+        "mode": "warm_single_server",
+        "decision": dataclasses.asdict(dec),
+        "a_vals": a_vals,
+        "b_vals": b_vals,
+        "pairs": pairs_detail,
+        "flip_ms_avg": round(flip_ms_total / max(1, 2 * len(pairs_detail)), 2),
+    }
+
+def load_fake(kind, device, mx=None):
+    from opprof.tiny import MlxPackedExperts, Stack, family
+    if device == "mlx":
+        g, w, meta = family(kind)
+        from kyojin_core.backends.mlx import MLXBackend
+        from kyojin_core.backends.mlx_mla import new_state
+        conv = {}
+
+        def wm(name):
+            if name not in conv:
+                t = w(name)
+                t = t.t if isinstance(t, Stack) else t
+                conv[name] = mx.array(t.numpy())
+                if name.endswith("_down_exps.weight"):
+                    pre = name[:-len("down_exps.weight")]
+                    conv[name] = MlxPackedExperts(mx, wm(pre + "gate_exps.weight"), wm(pre + "up_exps.weight"), conv[name])
+            return conv[name]
+        return Model(g, MLXBackend(), wm, new_state, xp="mlx", device="mlx", name=f"tiny-{kind}", info=lambda n: meta.get(n), mx=mx)
+    from kyojin_core.backends.torch_ref import TorchRef, new_state
+    dev = "cpu" if device == "cpu" else "cuda"
+    g, w, meta = family(kind, device=dev)
+    return Model(g, TorchRef(dev), w, new_state, xp="torch", device=dev, name=f"tiny-{kind}", info=lambda n: meta.get(n), kv_elt=4)
+
+def one_run(total):
+    ex = ns.Executor(ns.g, ns.be, W, ns.new_state)
+    r = TorchGraphRunner(ex, device=dev)
+    prompts = transcript(total - 64, seed=total)
+    rows = []
+    prev_snap, prev_len = None, 0
+    for t, ids in enumerate(prompts, 1):
+        row = {"turn": t, "prompt": len(ids)}
+        # --- arm A: reuse (restore the longest block-aligned stored prefix, prefill the suffix only)
+        if prev_snap is not None:
+            hit = prev_snap.pos
+            with Timer() as tr:
+                c = r.restore(prev_snap)
+                sync()
+            with Timer() as tp:
+                lg_a, snap_new, sms, nsn = prefill(r, c, ids, hit, snap_at=True)
+                sync()
+            row.update(hit=hit, n_new_tokens=len(ids) - prev_len, suffix=len(ids) - hit, restore_ms=round(tr.ms, 2), prefill_suffix_ms=round(tp.ms, 1),
+                       ttft_reuse_ms=round(tr.ms + tp.ms - sms, 1), snapshot_ms_in_prefill=round(sms, 2),
+                       suffix_prefill_ms=round(tp.ms - sms, 1), suffix_tok_s=round((len(ids) - hit) / max(1e-9, (tp.ms - sms) / 1e3), 1))
+            logits_a = lg_a.float().clone()
+            del c
+        else:                                                       # turn 1: nothing cached yet (cold)
+            c = r.make_cache()
+            with Timer() as tp:
+                lg_a, snap_new, sms, nsn = prefill(r, c, ids, 0, snap_at=True)
+                sync()
+            row.update(hit=0, n_new_tokens=len(ids), suffix=len(ids), suffix_prefill_ms=round(tp.ms - sms, 1), suffix_tok_s=round(len(ids) / max(1e-9, (tp.ms - sms) / 1e3), 1), restore_ms=0.0, prefill_suffix_ms=round(tp.ms, 1), ttft_reuse_ms=round(tp.ms - sms, 1), snapshot_ms_in_prefill=round(sms, 2))
+            logits_a = lg_a.float().clone()
+            del c
+        # snapshot kept for the next turn = the last block boundary of this prompt (the Engine stores one per block; the chain shares the buffer)
+        row["snapshots_taken"] = nsn
+        row["snapshot_ms_each"] = round(sms / max(1, nsn), 3)
+        row["snapshot_bytes"] = r.nbytes(snap_new) if snap_new is not None else 0
+        # --- arm B: full re-prefill from scratch (what happens without prefix reuse)
+        c = r.make_cache()
+        with Timer() as tf:
+            lg_b, _, _, _ = prefill(r, c, ids, 0)
+            sync()
+        row["ttft_full_ms"] = round(tf.ms, 1)
+        row["speedup"] = round(tf.ms / row["ttft_reuse_ms"], 2)
+        row["live_cache_bytes"] = r.nbytes(c)
+        row["logits_max_abs_diff"] = float((logits_a - lg_b.float()).abs().max())
+        row["argmax_equal"] = bool(int(logits_a.argmax()) == int(lg_b.float().argmax()))
+        del c
+        prev_snap, prev_len = snap_new, len(ids)
+        free()
+        rows.append(row)
+    return r, rows, prev_snap
+
+class Torch:
+    def __init__(self, p, ctx, users):
+        import torch
+        from kyojin_core.server import alloc
+        from kyojin_core.server.batch_engine import BatchGraphEngine
+        from kyojin_core.server.graph_engine import load_pack
+        self.t = torch
+        with contextlib.suppress(AttributeError, TypeError):
+            alloc.apply_default()
+        self.pk = load_pack(p, "cuda", None)
+        self.pool = (e := BatchGraphEngine.from_pack(self.pk, ctx, slots=users)).pool
+        if e.sid is not None:
+            self.pool.close(e.sid)
+        self.name = f"{type(self.pk.backend).__name__} on {torch.cuda.get_device_name(0)}, chunk {self.pool.chunk}"
+
+    def finite(self, o):
+        return self.t.isfinite(o).all() if self.t.is_tensor(o) and o.is_floating_point() else None
+
+    def host(self, fs):
+        return self.t.stack(fs).tolist() if fs else []
+
+    def prompt(self, ids):
+        s = self.pool.open()
+        return s, self.pool.prefill(s, ids).detach().float().cpu()
+
+    def users(self, toks):
+        """one step of several users: {user: token} -> {user: logits}"""
+        return {s: v.detach().float().cpu() for s, v in self.pool.decode_batch(toks).items()}
+
+    def rows(self, s, ids):
+        """the logits after the last of `ids`, fed as one step of one user"""
+        return self.pool.step_mixed([(s, ids, True)])[s].detach().float().cpu().reshape(-1, self.vocab)[-1]
+
+    def close(self, s):
+        self.pool.close(s)
+
+def compare(ref, var, tie=0.05):
+    """lists of [steps, vocab] log-prob tensors -> dict(steps, flips=[(prompt, step, margin_ref, margin_var, near_tie)], all_near_tie)"""
+    flips, steps = [], 0
+    for pi, (a, b) in enumerate(zip(ref, var)):
+        ia, ma = margins(a)
+        ib, mb = margins(b)
+        steps += int(ia.shape[0])
+        for s in (ia != ib).nonzero().reshape(-1).tolist():
+            flips.append((pi, s, float(ma[s]), float(mb[s]), min(float(ma[s]), float(mb[s])) < tie))
+    return {"steps": steps, "flips": flips, "all_near_tie": all(f[4] for f in flips)}
+
+def per_pos_stats(a, b):
+    """a (reference), b: [P, ...] arrays of equal leading dim. float -> dict of per-position vectors; discrete -> per-position mismatch counts"""
+    P = a.shape[0]
+    if _is_float(a):
+        if a.shape != b.shape:
+            return {"kind": "shape", "a": list(a.shape), "b": list(b.shape)}
+        d = (b.astype(np.float64) - a.astype(np.float64)).reshape(P, -1)
+        af = a.astype(np.float64).reshape(P, -1)
+        bad = ~np.isfinite(d).all(1) | ~np.isfinite(af).all(1)
+        dd = np.where(np.isfinite(d), d, 0.0)
+        na = np.sqrt((np.where(np.isfinite(af), af, 0.0) ** 2).sum(1))
+        rel = np.sqrt((dd ** 2).sum(1)) / np.maximum(na, 1e-30)
+        mx_abs, mean_abs = np.abs(dd).max(1), np.abs(dd).mean(1)
+        rel[bad], mx_abs[bad] = np.inf, np.inf
+        return {"kind": "float", "rel": rel, "max_abs": mx_abs, "mean_abs": mean_abs, "nan": int(bad.sum())}
+    if a.ndim == 2 and b.ndim == 2 and a.shape[1] == b.shape[1]:   # [T, k] indices: set mismatch
+        hit = (a[:, :, None] == b[:, None, :]).any(2).sum(1)
+        return {"kind": "set", "mism": (a.shape[1] - hit).astype(np.int64), "k": int(a.shape[1])}
+    c = min(a.shape[-1], b.shape[-1]) if a.ndim == b.ndim and a.ndim >= 1 else None
+    if c is None or a.shape[:-1] != b.shape[:-1]:
+        return {"kind": "shape", "a": list(a.shape), "b": list(b.shape)}
+    diff = (a[..., :c] != b[..., :c]).reshape(a.shape[0], -1).sum(1)
+    return {"kind": "diff", "mism": diff.astype(np.int64)}
+
+def js_check(js: str):
+    """True / False from `node --check`, None when there is no script or no node"""
+    node = shutil.which("node")
+    if not js or not node:
+        return None
+    with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as f:
+        f.write(js)
+    try:
+        return subprocess.run([node, "--check", f.name], capture_output=True, timeout=60).returncode == 0
+    finally:
+        os.unlink(f.name)
+
+def aggregate_wave(concurrency: int, turns: int, results: list[TurnResult], wall_s: float) -> dict[str, Any]:
+    """Aggregate per-turn results from one concurrency wave into summary metrics."""
+    wall_s = max(wall_s, 1e-9)
+    total_completion_tokens = sum(r.completion_tokens for r in results)
+    agg_tok_s = total_completion_tokens / wall_s
+
+    per_user_tps = [r.decode_tok_s for r in results if r.decode_tok_s is not None and r.error is None]
+    pass_times = [r.pass_time_ms for r in results if r.pass_time_ms is not None and r.error is None]
+
+    t1_res = [r for r in results if r.turn == 1]
+    t2_res = [r for r in results if r.turn == 2]
+
+    t1_ttft_ms = [r.ttft_s * 1000.0 for r in t1_res if r.ttft_s is not None and r.error is None]
+    t2_ttft_ms = [r.ttft_s * 1000.0 for r in t2_res if r.ttft_s is not None and r.error is None]
+
+    t1_cached = [r.cached_tokens for r in t1_res if r.cached_tokens is not None and r.error is None]
+    t2_cached = [r.cached_tokens for r in t2_res if r.cached_tokens is not None and r.error is None]
+
+    errors = [r for r in results if r.error is not None]
+
+    def _r2(v: float | None) -> float | None:
+        return round(v, 2) if v is not None else None
+
+    return {
+        "concurrency": concurrency,
+        "turns": turns,
+        "wall_s": round(wall_s, 3),
+        "total_completion_tokens": total_completion_tokens,
+        "agg_tok_s": round(agg_tok_s, 2),
+        "per_user_tok_s_p50": _r2(percentile(per_user_tps, 50.0)),
+        "per_user_tok_s_p10": _r2(percentile(per_user_tps, 10.0)),
+        "pass_time_ms_p50": _r2(percentile(pass_times, 50.0)),
+        "ttft_t1_p50_ms": _r2(percentile(t1_ttft_ms, 50.0)),
+        "ttft_t1_p95_ms": _r2(percentile(t1_ttft_ms, 95.0)),
+        "ttft_t2_p50_ms": _r2(percentile(t2_ttft_ms, 50.0)),
+        "ttft_t2_p95_ms": _r2(percentile(t2_ttft_ms, 95.0)),
+        "correct_t1": sum(1 for r in t1_res if r.correct),
+        "total_t1": len(t1_res),
+        "correct_t2": sum(1 for r in t2_res if r.correct),
+        "total_t2": len(t2_res),
+        "cached_t1_avg": _r2(sum(t1_cached) / len(t1_cached)) if t1_cached else None,
+        "cached_t2_avg": _r2(sum(t2_cached) / len(t2_cached)) if t2_cached else None,
+        # a reply cut by max_tokens has no answer yet: a low score with truncated > 0 says nothing about the engine
+        "truncated": sum(1 for r in results if r.finish_reason == "length"),
+        "errors": len(errors),
+        "error_samples": [r.error for r in errors[:5]],
+    }
+
+def build():
+    rows, missing = [], []
+    for cls, be, reg, ref, packs in REG + REG_BE:
+        if ref == "-":  # explicit: this backend has no callable for the cell
+            rows.append(dict(cls=cls, backend=be, regime=reg, impl="-", packs=packs.split(","), exists=False, importers=0, tier="missing", evidence="", single=False))
+            continue
+        mod, name = ref.split(":")
+        ok = exists(mod, name)
+        if not ok:
+            missing.append(ref)
+        rows.append(dict(cls=cls, backend=be, regime=reg, impl=ref, packs=packs.split(","), exists=ok,
+                         importers=len(importers(mod)) if ok else 0, **dict(zip(("tier", "evidence"), tier(mod, name, be) if ok else ("missing", ""))),
+                         single=False))
+        rows[-1]["single"] = rows[-1]["tier"] == "single"
+    groups = {}
+    for r in rows:
+        groups.setdefault((r["cls"], r["backend"], r["regime"]), []).append(r)
+    dups = {k: v for k, v in groups.items() if len(v) > 1}
+    by_be, by_cls = {}, {}
+    for (cls, be, reg) in dups:
+        by_be[be] = by_be.get(be, 0) + 1
+        by_cls[f"{be}:{cls}"] = by_cls.get(f"{be}:{cls}", 0) + 1
+    return rows, groups, dups, by_be, by_cls, missing
+
+def chk_sampled(r: Rep, stream: bool) -> tuple:
+    ok, d = chk_reply(r, stream)
+    if not ok:
+        return ok, d
+    if looped(r.content):
+        return False, "token loop at temperature 0.7; " + brief(r)
+    bad = sum(1 for ch in r.content if ch == "\ufffd" or (ord(ch) < 32 and ch not in "\n\t\r"))
+    if bad > max(2, len(r.content) // 50):
+        return False, f"{bad} unreadable characters; " + brief(r)
+    return True, d
+
+def prep(dec, ex, need):
+    """warm (lazy inits + captures), size the KV for the whole run, warm again: every graph is captured at the final capacity before any timing"""
+    from kyojin_core.backends.cuda.graph_decode import reserve
+    w = (lambda: dec.warmup(warm)) if isinstance(dec, GraphSpec) else (lambda: dec.generate(warm, 12))
+    w(); reserve(ex, need)
+    if hasattr(getattr(dec, "dr", None), "reserve"):
+        dec.dr.reserve(need + 8)
+    return w()
+
+def client_windows(reqs):
+    """[(start, end, what the clients saw)] of a --real-gate run. A request reads its prompt from t0 to its first token, then decodes to its last one"""
+    ev = []
+    for r in reqs:
+        if r["error"] is None and r["first"] is not None:
+            pre = "cold" if r["turn"] == 1 else "turn"
+            ev += [(r["t0"], pre, 1), (r["first"], pre, -1), (r["first"], "dec", 1), (r["last"], "dec", -1)]
+    n, out, prev = {"cold": 0, "turn": 0, "dec": 0}, [], None
+    for t, kind, d in sorted(ev):
+        if prev is not None and t > prev:
+            pre, dec = "first prompt" if n["cold"] else "later turn" if n["turn"] else "", n["dec"]
+            what = (f"{pre}, {'others decode' if dec else 'nobody decodes'}" if pre else "4 lanes decode" if dec == 4 else "1-3 lanes decode" if dec else "no request")
+            if out and out[-1][2] == what:
+                out[-1] = (out[-1][0], t, what)
+            else:
+                out.append((prev, t, what))
+        n[kind] += d
+        prev = t
+    return out
+
+def _target(table, head):
+    g = types.SimpleNamespace(nodes=[types.SimpleNamespace(block="embed", weights={"table": "T"}, params={}, outs=("x0",)),
+                                     *[types.SimpleNamespace(block="layer", weights={}, outs=(f"l{i}.out",)) for i in range(5)],
+                                     types.SimpleNamespace(block="lm_head", weights={"weight": "H"}, params={}, outs=("logits",))])
+    be = types.SimpleNamespace(embed=lambda ids, table, **_: table[ids], lm_head=lambda h, weight, **_: h @ weight.T)
+    return g, be, {"T": mx.array(table), "H": mx.array(head)}.__getitem__
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--K", type=int, default=1536)
+    ap.add_argument("--I", type=int, default=1536)
+    ap.add_argument("--E", type=int, default=512)
+    ap.add_argument("--topk", type=int, default=8)
+    ap.add_argument("--fug", type=int, default=0)
+    ap.add_argument("--fd", type=int, default=0)
+    ap.add_argument("--R", default="1,2,4")
+    ap.add_argument("--bw", type=float, default=857.0)
+    ap.add_argument("--dump", default="", help="save the last call's output to PREFIX_R<R>.pt (same seed: compare variants)")
+    ap.add_argument("--calls", type=int, default=16, help="distinct random routings per graph")
+    a = ap.parse_args()
+    torch.manual_seed(1234)
+    ext = load_ext()
+    K, I, E = a.K, a.I, a.E
+    gs = (K // 256) * BYTES[a.fug]
+    ds = (I // 256) * BYTES[a.fd]
+    dev = "cuda"
+    gate = torch.randint(0, 255, (E, I, gs), dtype=torch.uint8, device=dev)
+    up = torch.randint(0, 255, (E, I, gs), dtype=torch.uint8, device=dev)
+    down = torch.randint(0, 255, (E, K, ds), dtype=torch.uint8, device=dev)
+    # finite fp16 scales (0.01) so outputs are comparable between kernel variants: (offsets of d / dmin per fmt)
+    for t, d in ((gate, a.fug), (up, a.fug), (down, a.fd)):
+        v = t.view(t.shape[0], t.shape[1], -1, BYTES[d])
+        for off in {0: (0, 2), 1: (0, 2), 2: (208,), 3: (0,), 4: (108,)}[d]:
+            v[..., off] = 0x47
+            v[..., off + 1] = 0x24
+    gp = torch.tensor([gate[e].data_ptr() for e in range(E)], dtype=torch.int64, device=dev)
+    upp = torch.tensor([up[e].data_ptr() for e in range(E)], dtype=torch.int64, device=dev)
+    dp = torch.tensor([down[e].data_ptr() for e in range(E)], dtype=torch.int64, device=dev)
+    for R in [int(r) for r in a.R.split(",")]:
+        S = R * a.topk
+        h = (torch.randn(R, K, device=dev) * 0.3).half()
+        sels = []
+        for _ in range(a.calls):
+            sels.append(torch.stack([torch.randperm(E, device=dev)[:a.topk] for _ in range(R)]).reshape(-1).to(torch.int64))
+        wts = torch.full((S,), 1.0 / a.topk, dtype=torch.half, device=dev)
+        partial = torch.empty(S, K, dtype=torch.float32, device=dev)
+        out = torch.empty(R, K, dtype=torch.float32, device=dev)
+
+        def run():
+            for sel in sels:
+                ext.fq_moe_kq_grouped_mixed_q8(h, sel, wts, gp, upp, dp, gs, gs, ds, a.fug, a.fd, partial, out)
+
+        us = graph_us(run) / a.calls
+        uniq = sum(len(set(s.tolist())) for s in sels) / a.calls
+        byts = uniq * (2 * I * gs + K * ds)
+        fl = byts / a.bw / 1e3
+        if a.dump:
+            torch.save(out.clone().cpu(), f"{a.dump}_R{R}.pt")
+        print(f"moe fug={a.fug} fd={a.fd} K={K} I={I} R={R} topk={a.topk} uniq={uniq:.1f} {byts/1e6:6.1f} MB {us:7.1f} us floor {fl:6.1f} us {100*fl/us:5.1f}%", flush=True)
+
+def coverage(cells: list, md: str) -> list:
+    """-> [(machine heading, model, how)]: how = 'cell a, b' / 'skip: reason' / 'MISSING' (no cell names it: the matrix shows the gap)"""
+    import matrix_table as T
+    rows = []
+    for h, m in target_pairs(md):
+        hit = [c for c in cells if c.get("target_machine") and T._machine_ok(h, str(c["target_machine"]))
+               and T.norm(m) in {T.norm(x) for x in [c.get("target_model") or ""] + list(c.get("covers") or [])}]
+        run = [c["name"] for c in hit if not c.get("skip")]
+        skip = [f"skip: {c['skip']}" for c in hit if c.get("skip")]
+        how = "; ".join(([f"cell {', '.join(run)}"] if run else []) + skip)
+        rows.append((h, m, how or "MISSING"))
+    return rows
+
+class Watch:
+    """names the first operation of a prompt whose output is not finite. The flags stay on the card until `read`"""
+
+    def __init__(self, finite):
+        from kyojin_core.graph.exec import Executor
+        self.C, self.real, self.finite, self.seen, self.on = Executor, Executor._run_node, finite, [], True
+        me = self
+
+        def run(ex, n, vals):
+            r = me.real(ex, n, vals)
+            if me.on:
+                me.seen += [(n.id, n.block, f) for o in n.outs if (f := me.finite(vals.get(o))) is not None]
+            return r
+        Executor._run_node = run
+
+    def read(self, host):
+        bad = [(i, b) for (i, b, _), ok in zip(self.seen, host([f for *_, f in self.seen])) if not ok]
+        self.seen = []
+        return bad
+
+    def close(self):
+        self.C._run_node = self.real
+
+def cell_invalid(path: str, metric: str, t: dict = None):
+    """INVALID reason of the cell of `metric` measured in report `path` (aborted passkey, spec_* without a drafter, users_* without enough slots), else None"""
+    if not path:
+        return None
+    why = passkey_invalid(path)
+    if why:
+        return why
+    if metric in SPEC_METRICS:
+        return spec_invalid(path, SPEC_METRICS[metric])
+    if metric.startswith("users_"):
+        return users_invalid(path, metric)
+    if t is not None and metric == "decode" and target_mode(t) == "plain":
+        return plain_invalid(path, t)
+    return None
+
+def load_cells(path: str) -> list:
+    text = open(path).read()
+    if path.endswith(".json"):
+        doc = json.loads(text)
+    else:
+        try:
+            import yaml                                              # optional
+            doc = yaml.safe_load(text)
+        except ImportError:
+            doc = parse_yaml(text)
+    if not isinstance(doc, dict) or not isinstance(doc.get("cells"), list):
+        raise SystemExit(f"{path}: needs a top-level 'cells:' list")
+    base = {**DEFAULTS, **(doc.get("defaults") or {})}
+    cells, seen = [], set()
+    for i, c in enumerate(doc["cells"]):
+        if not isinstance(c, dict):
+            raise SystemExit(f"{path}: cell {i} is not a mapping")
+        cell = {**base, **c, "env": {**(base.get("env") or {}), **(c.get("env") or {})}}
+        miss = [k for k in (("name", "machine") if cell.get("skip") else REQUIRED) if not cell.get(k)]   # a skip line needs no serve line
+        if miss:
+            raise SystemExit(f"{path}: cell {c.get('name', i)!r} lacks {', '.join(miss)}")
+        if cell["name"] in seen:
+            raise SystemExit(f"{path}: two cells named {cell['name']!r}")
+        seen.add(cell["name"])
+        cells.append(cell)
+    return cells
+
+def serial(x, sel, w):                                  # the previous moe_experts_coop_shared body (everything on the current stream)
+    ext = load_ext()
+    st = EK._state(be)
+    stk = EK.get_expert_stack(be, kw["gate"], kw["up"], kw["down"], purpose="dec")
+    x2 = x.reshape(-1, H)
+    sel2 = sel.reshape(-1, sel.shape[-1])
+    R, topk = x2.shape[0], sel2.shape[1]
+    og, ou, od = EK._op(be, kw["sh_gate"]), EK._op(be, kw["sh_up"]), EK._op(be, kw["sh_down"])
+    gw = EK._half_vec(be, kw["sh_scalar"], H) if kw["sh_scalar"] is not None else None
+    xh = x2.to(torch.float16).contiguous()
+    g_, u_ = og(xh, st), ou(xh, st)
+    from kyojin_core.ext import portable_glue
+    a_ = portable_glue.swiglu(g_, u_, out_dtype=torch.float16)
+    sh = od.inner.forward(a_.contiguous(), {}, torch.float32)
+    _, _, bufs = EK._ws(stk.dev)
+    y = EK.moe_experts_coop(ext, stk, xh, sel2.to(torch.long).contiguous(), w.reshape(R, topk).to(torch.float16).contiguous(), bufs, 0.0,
+                            sh_out=sh.contiguous(), sh_gate_w=gw, out_dtype=x.dtype)
+    return y.view(*x.shape)
+
+def mlx_engine(arg):
+    """Any pack the MLX server loads (load_meta + stepper_builder): the served stepper, flags from the environment. arg: pack=<dir> [chunk=64] [ctx=8192]"""
+    from kyojin_core.server.mlx_engine import MlxEngine
+    from kyojin_core.server.mlx_meta import load_meta
+    a = parse_arg(arg)
+    meta = load_meta(a["pack"])
+    eng = MlxEngine.from_pack(meta, int(a.get("ctx", 8192)), slots=1)
+    tok = meta.tokenizer
+    st = eng.make_stepper()
+
+    class _Un:                                   # the served stepper may return (logits, aux...): keep the logits
+        def __init__(self, st): self._st = st; self.ex = st.ex
+        n = property(lambda s: s._st.n, lambda s, v: setattr(s._st, "n", v))
+        def prefill(self, ids): r = self._st.prefill(ids); return r[0] if isinstance(r, (tuple, list)) else r
+        def step(self, ids, rows="last"): r = self._st.step(ids, rows=rows); return r[0] if isinstance(r, (tuple, list)) else r
+    return MlxStepperAdapter(_Un(st), lambda s: list(tok.encode(s)), a.get("chunk", 64), None)
+
+def main():
+    pack = sys.argv[1]
+    cfg = json.load(open(os.path.join(pack, "config.json")))
+    g = build(cfg)
+    probe = ShapeProbe(pack, cfg, headers(pack))
+    seen = {}
+
+    def desc(name):
+        if name not in seen:
+            r = probe._resolve(name)
+            seen[name] = r if isinstance(r, LP.Desc) else None
+        return seen[name]
+    r = LP.count_launches(g, desc, exact_mode="--loose" not in sys.argv, hint="--no-hint" not in sys.argv)
+    print("dense EXL3 GEMV launches / token: before %d  after %d  saved %d" % (r["before"], r["after"], r["saved"]))
+    kinds = {}
+    for objs, h in r["groups"]:
+        k = " + ".join(o.split(".", 2)[2] for o in objs)
+        kinds[k] = kinds.get(k, 0) + 1
+    for k, n in sorted(kinds.items(), key=lambda z: -z[1]):
+        print("  %3d x  %s" % (n, k))
+
+def copy_of(ex):
+    """(copies of every tensor and count of the state slots, the other slots' snapshots)"""
+    own = {k: {n: v.clone() if torch.is_tensor(v) else v for n, v in st.items() if torch.is_tensor(v) or isinstance(v, (int, float))}
+           for k, st in ex.state.items() if isinstance(st, dict)}
+    return own, snapshot_states({k: st for k, st in ex.state.items() if k not in own}, light=True)
+
+def main(argv=None):
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--health-url"); ap.add_argument("--out"); ap.add_argument("--interval", type=float, default=5.0)
+    ap.add_argument("--tag", default="d3_guard"); ap.add_argument("--note")
+    ap.add_argument("--swap-up-mb", type=int, default=2048); ap.add_argument("--avail-low-mb", type=int, default=16384)
+    ap.add_argument("--avail-hard-mb", type=int, default=4096); ap.add_argument("--swap-hard-mb", type=int, default=8192)
+    ap.add_argument("--hard-samples", type=int, default=2); ap.add_argument("cmd", nargs=argparse.REMAINDER)
+    a = ap.parse_args(argv)
+    cmd = a.cmd[1:] if a.cmd and a.cmd[0] == "--" else a.cmd
+    if not cmd:
+        ap.error("no command")
+    g = Guard(read_mem()[0], a.swap_up_mb, a.avail_low_mb, a.avail_hard_mb, a.swap_hard_mb, a.hard_samples)
+    p = subprocess.Popen(cmd, start_new_session=True)
+    seen = False
+    while p.poll() is None:
+        time.sleep(a.interval)
+        seen = seen or healthy(a.health_url)                 # without --health-url the rules apply from the start
+        sw, av = read_mem()
+        why = g.step(sw, av, seen)
+        if why:
+            try:
+                os.killpg(p.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            p.wait()
+            if a.out:
+                os.makedirs(a.out, exist_ok=True)
+                open(os.path.join(a.out, "GUARD_ABORT"), "w").write(why + "\n")
+            if a.note:
+                open(a.note, "a").write(f"{time.strftime('%H:%M')} {a.tag} GUARD ABORT: {why}\n")
+            print(f"[d3_guard] ABORT {why}", file=sys.stderr)
+            return 98
+    return p.returncode
+
+def check_html(doc: str, text: str) -> dict:
+    p = _Tags()
+    parsed = True
+    try:
+        p.feed(doc)
+        p.close()
+    except Exception:
+        parsed = False
+    js = inline_scripts(doc)
+    c = {"html_found": bool(doc), "parses": parsed and bool(doc), "has_body": "body" in p.tags or "canvas" in p.tags,
+         "has_script": bool(js), "loop": loop_score(text), "js_syntax": js_check(js)}
+    c["ok"] = bool(c["html_found"] and c["parses"] and c["has_body"] and c["has_script"] and c["loop"] < 3 and c["js_syntax"] is not False)
+    return c
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--nh", type=int, default=18)
+    ap.add_argument("--nkv", type=int, default=6)
+    ap.add_argument("--T", default="1")
+    ap.add_argument("--ctx", default="8192")
+    ap.add_argument("--dtype", default="bf16")
+    ap.add_argument("--bw", type=float, default=1066.0)
+    ap.add_argument("--iters", type=int, default=3)
+    a = ap.parse_args()
+    dt = {"bf16": mx.bfloat16, "f16": mx.float16}[a.dtype]
+    print(f"relbias+sink GQA nh{a.nh} nkv{a.nkv} hd128 {a.dtype}: ms/call stock | vec ks1 | vec auto | vec ks16 | floor | best %floor | diff")
+    for T in map(int, a.T.split(",")):
+        for S in map(int, a.ctx.split(",")):
+            mx.random.seed(2)
+            q = mx.random.normal((T, a.nh, 128)).astype(dt)
+            k = mx.random.normal((S, a.nkv, 128)).astype(dt)
+            v = mx.random.normal((S, a.nkv, 128)).astype(dt)
+            rel = mx.random.normal((T, a.nh, EXT)) * 0.1
+            sink = mx.random.normal((T, a.nh))
+            pos = mx.arange(S - T, S).astype(mx.float32)
+            mx.eval(q, k, v, rel, sink, pos)
+            run = lambda ks: (lambda: V.attend(q, k, v, rel, sink, pos, 0.0, EXT, True, 0, ks))
+            m0 = timeit(lambda: stock(q, k, v, rel, sink, pos, S), a.iters) if S <= 32768 else float("nan")
+            m1, ma, m16 = (timeit(run(x), a.iters) for x in (1, None, 16))
+            d = float(mx.abs(run(None)().astype(mx.float32) - stock(q, k, v, rel, sink, pos, S)).max()) if S <= 32768 else float("nan")
+            fl = 2 * S * a.nkv * 128 * 2 / (a.bw * 1e9) * 1e3
+            print(f"T{T} S{S}: {m0:.3f} | {m1:.3f} | {ma:.3f} | {m16:.3f} | {fl:.4f} | {100 * fl / min(m1, ma, m16):.1f}% | {d:.1e}", flush=True)
+
+def check_corpus(ids, contexts, positions, groups=GROUPS, min_distinct=MIN_DISTINCT):
+    """-> (texts cut to the tokens the gate reads, distinct count, VOID reasons)"""
+    n, need = groups * LANES, max(contexts) + positions + max(SHAPES) - 1          # the last verify pass is a full one too
+    if ids.ndim != 2 or ids.shape[0] != n or ids.shape[1] < need:
+        return [], 0, [f"corpus shape {tuple(ids.shape)}: want [{n}, >= {need}], one unrelated text per row"]
+    texts = [[int(x) for x in row[:need]] for row in ids]
+    d = distinct_tokens(texts)
+    return texts, d, [f"{d} distinct non-overlapping tokens < {min_distinct}"] if d < min_distinct else []
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--heads", type=int, default=64)
+    ap.add_argument("--hd", type=int, default=512)
+    ap.add_argument("--window", type=int, default=128)
+    ap.add_argument("--ratio", type=int, default=128)
+    ap.add_argument("--T", default="1")
+    ap.add_argument("--ctx", default="8192")
+    ap.add_argument("--layers", type=int, default=43)
+    ap.add_argument("--iters", type=int, default=10)
+    ap.add_argument("--bw", type=float, default=1066.0)
+    a = ap.parse_args()
+    print(f"swa_pool dec H{a.heads} hd{a.hd} W{a.window} ratio{a.ratio} layers {a.layers}: ms/step (all layers) stock | fused | floor | fused %floor | maxdiff")
+    for T in map(int, a.T.split(",")):
+        for ctx in map(int, a.ctx.split(",")):
+            ms0, o0 = run(a, a.heads, a.hd, a.window, a.ratio, ctx, T, a.layers, False)
+            ms1, o1 = run(a, a.heads, a.hd, a.window, a.ratio, ctx, T, a.layers, True)
+            pool_rows = min(ctx // a.ratio, 16384 // a.ratio + 1) if a.ratio else 0
+            by = (a.window + T + pool_rows) * a.hd * 4 * a.layers
+            fl = by / (a.bw * 1e9) * 1e3
+            d = float(mx.abs(o0 - o1).max())
+            print(f"T{T} ctx{ctx}: {ms0:.2f} | {ms1:.2f} | {fl:.3f} | {100 * fl / ms1:.1f}% | {d:.2e}", flush=True)
+
+def _parse_args(tc: dict[str, Any]) -> tuple[str, dict[str, Any] | None]:
+    fn = tc.get("function") or {}
+    name = str(fn.get("name") or "")
+    raw = fn.get("arguments")
+    if isinstance(raw, dict):
+        return name, raw
+    if isinstance(raw, str):
+        try:
+            parsed = json.loads(raw)
+            return name, parsed if isinstance(parsed, dict) else None
+        except json.JSONDecodeError:
+            return name, None
+    return name, None
+
+def solo(ids, need, force=None):
+    """one session alone on the T = 1 graph; greedy (force None) or teacher-forced; returns (tokens seq[0..NN], logprobs [NN, V] after seq[i])"""
+    p = pool(need); s = p.open()
+    first = int(p.prefill(s, ids).argmax())
+    ex = p.sess[s]["ex"]; reserve(ex, len(ids) + NN + 4)
+    g1 = GraphDecode(ex, rows=1)
+    seq, lp = [first if force is None else force[0]], []
+    for i in range(NN):
+        lg = g1.step(seq[-1], len(ids) + i).reshape(-1)
+        lp.append(lsm(lg))
+        seq.append(int(lg.argmax()) if force is None else force[i + 1])
+    del g1, p; gc.collect(); torch.cuda.empty_cache()
+    return seq, torch.stack(lp)
+
+def _axis_of(t: dict) -> str:
+    m, ctx = str(t.get("metric") or ""), str(t.get("ctx") or "")
+    if m.startswith("spec_"):
+        return "spec"
+    if m.startswith("users_"):
+        return "multi_user"
+    if m.startswith("prefill"):
+        return "max_ctx" if _ctx_tokens(ctx) >= 32768 else "prefill"
+    if m in ("decode", "plain_decode"):
+        return "max_ctx" if _ctx_tokens(ctx) >= 32768 else "decode"
+    return m or "other"
+
+def long_prompt(n_tok):
+    """~n_tok tokens (pack tokenizer) of a ledger (varied numbers) and one question about a line in the middle"""
+    from tokenizers import Tokenizer
+    tj = Tokenizer.from_file(os.path.join(PACK, "tokenizer.json"))
+    line = lambda k: f"Entry {k}: warehouse {k % 97} shipped {(k * 7919) % 10007} crates of item {(k * 104729) % 50021} on day {k % 365}."
+    per = len(tj.encode("\n".join(line(k) for k in range(1000, 1200)), add_special_tokens=False).ids) / 200
+    lines = [line(k) for k in range(int(n_tok / per))]
+    mid = len(lines) // 2
+    q = f"\n\nQuestion: according to the ledger above, how many crates did Entry {mid} ship, and of which item? Answer in one sentence."
+    return "Here is a shipping ledger.\n" + "\n".join(lines) + q, f"{(mid * 7919) % 10007}", f"{(mid * 104729) % 50021}"
+
+def kv_elem_bytes(fmt: str):
+    """bytes per KV element: config.KV_BYTES, or the packed qc<b> store of kv/qc_static (b-bit codes + an fp16 scale pair per 32)."""
+    from kyojin_core.config import KV_BYTES
+    if fmt in KV_BYTES:
+        return KV_BYTES[fmt]
+    if fmt.startswith("qc") and fmt[2:].isdigit():       # = kv/qc_static.kv_bytes_per_token (imports torch): per 32 elements, b-bit codes
+        b = int(fmt[2:])                                # (4 * b bytes for K + V) + 2 fp16 scales -> (8 * b + 4) bytes per 64 elements
+        return (4 * 2 * b + 2 * 2) / 64.0
+    raise ValueError(f"unknown KV format {fmt!r} (known: {sorted(KV_BYTES)} + qc<bits>)")
+
+def moe_shape(cfg: dict) -> dict:
+    """routed-expert geometry from a HF-style config (text_config honoured). Expert input dim = moe_latent_size when the MoE runs in a latent space."""
+    c = cfg.get("text_config", cfg)
+    E = int(c.get("n_routed_experts") or c.get("num_experts") or c.get("num_local_experts") or 0)
+    K = int(c.get("num_experts_per_tok") or c.get("num_experts_per_token") or 0)
+    hidden = int(c["hidden_size"])
+    din = int(c.get("moe_latent_size") or hidden)
+    inter = int(c.get("moe_intermediate_size") or c.get("intermediate_size"))
+    L = int(c["num_hidden_layers"])
+    dense_first = int(c.get("first_k_dense_replace") or 0)
+    freq = int(c.get("moe_layer_freq") or 1)
+    moe_layers = len([i for i in range(L) if i >= dense_first and (i - dense_first) % freq == 0])
+    return dict(E=E, K=K, hidden=hidden, din=din, inter=inter, layers=L, moe_layers=moe_layers, per_expert=3 * din * inter)
+
+def precheck(cmd: list) -> list:
+    """cheap static findings before anything runs: the interpreter / binary exists, a python script argument exists"""
+    out = []
+    argv = cmd[3:] if cmd[:2] == ["bash", "-c"] and False else cmd
+    if cmd[:2] == ["bash", "-c"]:
+        try:
+            argv = shlex.split(cmd[2])
+        except ValueError as e:
+            return [f"syntax: unbalanced quotes ({e})"]
+    elif cmd[:2] == ["bash", "-e"]:
+        argv = [cmd[2]]
+        if not os.path.isfile(cmd[2]):
+            return [f"path: job file {cmd[2]} missing"]
+        return out
+    i = 0
+    while i < len(argv) and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", argv[i]):         # leading VAR=value
+        i += 1
+    if i >= len(argv):
+        return ["syntax: empty command"]
+    exe = argv[i]
+    if os.sep in exe:
+        if not os.path.exists(os.path.expanduser(exe)):
+            out.append(f"path: interpreter {exe} missing")
+    elif subprocess.call(["bash", "-c", f"command -v {shlex.quote(exe)} >/dev/null"]) != 0:
+        out.append(f"binary: {exe} not on PATH")
+    for t in argv[i + 1:i + 3]:
+        if t.endswith(".py") and not os.path.exists(os.path.expanduser(t)):
+            out.append(f"path: script {t} missing (cwd {os.getcwd()})")
+    return out
+
+def capture_block(run, blk, li, state):
+    """Calibration forward of one block (pkg hooks or the verified core graph): fills blk.cap / blk.dgroups / blk.egroups, returns the FP output."""
+    a = run.a
+    if getattr(a, "capture", "pkg") == "core":
+        import core_capture as CC
+        WMAP = {"gate_proj": "w1", "up_proj": "w3", "down_proj": "w2"}                  # ERNIE expert names -> the w1/w2/w3 roles core_capture works with
+        leaf_info = {lf: ((lambda n_: WMAP.get(n_, n_))(run.adapter.expert_pack_name(li, lf, 0).rsplit(".", 1)[-1]), blk.cap.leaf_parent[lf], blk.cap.E[lf]) for lf in blk.cap.leaf}
+        blk.cap.uninstall()
+        CC.OPTS.update(hessian_weight=getattr(a, "hessian_weight", "none"), mass_dir=getattr(a, "route_mass_dir", None))
+        store = CC.CoreStore(a.expert_mode, a.min_expert_tokens)
+        assert a.expert_mode == "routed", "--capture core implements the routed policy (--expert-mode routed)"
+        WMAP = {"gate_proj": "w1", "up_proj": "w3", "down_proj": "w2"}                  # ERNIE expert names -> the w1/w2/w3 roles core_capture works with
+        with T("capture"):
+            fp_out, blk.dgroups, blk.egroups = CC.capture_layer(a.src, li, state, a.bs, store, {blk.pk[p_]: p_ for p_ in blk.paths}, leaf_info, a.min_expert_tokens, log)
+        STAGE["capture.forward"] += CC.LAST.get("forward", 0.0); STAGE["capture.hessian"] += CC.LAST.get("hessian", 0.0)
+        log(f"stage timing block {li}: capture forward {CC.LAST.get('forward', 0):.1f}s hessian {CC.LAST.get('hessian', 0):.1f}s (quant / transfer: see the STAGES line)")
+        check_finite(fp_out, f"block {li} output (core)")
+        blk.cap = store
+    else:
+        fp_out = blk.capture(run, state)
+    return fp_out
+
+def served_graph_mode(m, ex, goal: str, rows: int, override: str = "auto") -> tuple[bool, str]:
+    """Return (use_graph, reason) matching the server's graph / compiled decode mode for (goal, rows)."""
+    if goal == "prefill":
+        return False, "prefill_eager"
+    if override == "off":
+        return False, "cli:off"
+    if m.xp == "mlx":
+        if override == "on":
+            return True, "cli:on(mlx)"
+        from kyojin_core.server import mlx_engine as ME
+        from kyojin_core.backends import mlx_memory
+        from kyojin_core.server import mlx_meta
+        fixed = mlx_meta._all_states_fixed(m.g)
+        host_reads = mlx_meta._host_row_reads(m.g, m.w) if hasattr(m.w, "cache") else False
+        use = bool(fixed and not host_reads and rows <= 8)
+        return use, f"mlx:fixed_states={fixed},host_reads={host_reads}"
+    from kyojin_core.backends import caps
+    from kyojin_core.spec import graph_spec as GS
+    c = caps.current(m.torch)
+    if override == "on":
+        return True, f"cli:on({c.kind})"
+    gm = GS._graph_mode(ex, None)
+    if gm and rows > 1 and not getattr(m.be, "capture_safe_multi", lambda: True)():
+        return False, f"caps:{c.kind}:capture_safe_multi=False"
+    return gm, f"caps:{c.kind}:capture_safe={gm}"
+
+@triton.jit
+def _old(F_ptr, DT_ptr, ALOG_ptr, G_ptr, N, C, DK: tl.constexpr, LB, BN: tl.constexpr):
+    i = tl.program_id(0).to(tl.int64) * BN + tl.arange(0, BN)
+    m = i < N
+    col = i % C
+    f = tl.load(F_ptr + i, mask=m, other=0.0).to(tl.float32) + tl.load(DT_ptr + col, mask=m, other=0.0).to(tl.float32)
+    x = tl.exp(tl.load(ALOG_ptr + col // DK, mask=m, other=0.0).to(tl.float32)) * f
+    tl.store(G_ptr + i, LB / (1.0 + tl.exp(-x)), mask=m)
+
+def gate_long_ids(tok, n):
+    """the quality gate's long prompt: long_seed texts repeated to n tokens (tools/quality_gate.py build_inputs)"""
+    from tokenizers import Tokenizer
+    t = Tokenizer.from_file(tok)
+    d = json.load(open(os.path.join(HERE, "quality_gate_prompts.json"), encoding="utf-8"))
+    base = []
+    for s in d["long_seed"]:
+        base += list(t.encode(s, add_special_tokens=False).ids)
+    return (base * (n // len(base) + 1))[:n]
+
+def sc_spec(on):
+    def run(A, out):
+        A.spec(on)
+        A.build(4, spec=True)
+        if A.name == "mlx":                                          # the fake spec lanes serve spec through the 4-user batch (their solo spec path is not faked)
+            from tests.server import test_mlx_batch_4u as T4
+            res = T4.four_users(A.eng, A.st, n_new=12)
+            for k, r in enumerate(res):
+                out.add(f"s{k}", r)
+            out.extra["cached_sorted.s0"] = sorted(out.reqs[f"s{k}"].pop("cached") for k in range(4))
+            out.extra["batch_spec_rounds"] = A.eng.stats.get("batch_spec_rounds", 0) > 0
+            return
+        pat = [11, 12, 13, 14] * 12
+        # golden = s0 runs lone to its end, then s1 runs lone. A request that queues while a lone lane decodes joins it in the batch (the
+        # `_company` rule: legit policy), so s1 must arrive after s0 is done by an event, not 10 ms of wall time: under CPU load s0's lone
+        # decode outlasts the 10 ms sleep and the pair batches (dec / mix)
+        _par(A, out, [("s0", pat, 24), ("s1", pat[:30] + [40], 24)], gap=0.01, after=lambda: len(A.ticks) >= 2 and not A.eng.act)
+        out.extra["solo_after"] = drain(A.submit(pat, 12))[0]
+    return run
+
+def build_tilelang_gemm_kernel(
+    m: int,
+    n: int,
+    k: int,
+    *,
+    block_m: int = 128,
+    block_n: int = 128,
+    block_k: int = 32,
+    num_stages: int = 2,
+    threads: int = 128,
+    dtype: str = "float16",
+    accum_dtype: str = "float32",
+    target: str = "auto",
+) -> Any:
+    """Build a JIT-compiled TileLang dense fp16 GEMM kernel (A[M,K] @ B[K,N] -> C[M,N])."""
+    tilelang, T = _require_tilelang()
+
+    @tilelang.jit(out_idx=[2], target=target)
+    def _gemm_factory(
+        m_dim: int,
+        n_dim: int,
+        k_dim: int,
+        bm: int,
+        bn: int,
+        bk: int,
+        stages: int,
+        n_threads: int,
+    ):
+        @T.prim_func
+        def gemm_main(
+            A: T.Tensor((m_dim, k_dim), dtype),
+            B: T.Tensor((k_dim, n_dim), dtype),
+            C: T.Tensor((m_dim, n_dim), dtype),
+        ):
+            with T.Kernel(T.ceildiv(n_dim, bn), T.ceildiv(m_dim, bm), threads=n_threads) as (bx, by):
+                A_shared = T.alloc_shared((bm, bk), dtype)
+                B_shared = T.alloc_shared((bk, bn), dtype)
+                C_local = T.alloc_fragment((bm, bn), accum_dtype)
+                T.clear(C_local)
+                for ko in T.Pipelined(T.ceildiv(k_dim, bk), num_stages=stages):
+                    T.copy(A[by * bm, ko * bk], A_shared)
+                    T.copy(B[ko * bk, bx * bn], B_shared)
+                    T.gemm(A_shared, B_shared, C_local)
+                T.copy(C_local, C[by * bm, bx * bn])
+
+        return gemm_main
+
+    return _gemm_factory(m, n, k, block_m, block_n, block_k, num_stages, threads)
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--pack", required=True)
+    ap.add_argument("--ctx", type=int, default=16384)
+    ap.add_argument("--n", type=int, default=4096)
+    ap.add_argument("--chunk", type=int, action="append", default=None)
+    a = ap.parse_args()
+    assert torch.cuda.is_available(), "no GPU"
+    pk = load_pack(a.pack, "cuda", None)
+    eng = BatchGraphEngine.from_pack(pk, a.ctx, slots=1)
+    pool = eng.pool
+    pool.close(eng.sid)
+    print(f"device {torch.cuda.get_device_name(0)} ctx {a.ctx} n {a.n}", flush=True)
+    ids = make_ids(pk, a.n)
+    chunks = a.chunk or [2048, 4096]
+    res = {}
+    for ch in chunks:
+        lg, st = run(pool, ids, ch)
+        res[ch] = (lg, st)
+        print(f"chunk {ch}: logits digest {lg.numpy().tobytes().__hash__():x} slots {len(st)}", flush=True)
+    base = chunks[0]
+    for ch in chunks[1:]:
+        l0, s0 = res[base]
+        l1, s1 = res[ch]
+        mx, mn, rows, first = diff(l0, l1)
+        print(f"\n== chunk {base} vs {ch}: logits max_abs {mx:.4e} mean_abs {mn:.4e}", flush=True)
+        names = sorted(set(s0) | set(s1))
+        ndiff = 0
+        for slot in names:
+            t0, t1 = s0.get(slot, {}), s1.get(slot, {})
+            for k in sorted(set(t0) | set(t1)):
+                if k not in t0 or k not in t1:
+                    print(f"  {slot}.{k}: missing on one side", flush=True)
+                    ndiff += 1
+                    continue
+                x0, x1 = t0[k], t1[k]
+                if x0.shape != x1.shape:
+                    print(f"  {slot}.{k}: shape {tuple(x0.shape)} vs {tuple(x1.shape)}", flush=True)
+                    ndiff += 1
+                    continue
+                mx, mn, rows, first = diff(x0, x1)
+                if mx > 0:
+                    ndiff += 1
+                    if ndiff <= 40:
+                        print(f"  DIFF {slot}.{k} {tuple(x0.shape)} {x0.dtype if x0.dtype == x1.dtype else str(x0.dtype) + '/' + str(x1.dtype)} "
+                              f"max_abs {mx:.3e} mean_abs {mn:.3e} rows {rows} first_row {first}", flush=True)
+        print(f"  differing tensors: {ndiff} / {sum(len(v) for v in s0.values())}", flush=True)
+    # small boundary probes: one extra chunk at a time
+    base_ids = ids[:2048]
+    for extra in (2, 32, 64):
+        ii = ids[:2048 + extra]
+        l1, _ = run(pool, ii, 2048)
+        l2, _ = run(pool, ii, 2048 + extra)
+        mx, mn, _, _ = diff(l1, l2)
+        print(f"probe n={len(ii)} chunk 2048 vs {len(ii)}: logits max_abs {mx:.4e} mean_abs {mn:.4e}", flush=True)
+
+def stats(times, nbytes, peak):
+    gbps = sorted(nbytes / t / 1e9 for t in times)
+    med = statistics.median(gbps)
+    r = {"gbps_min": round(gbps[0], 2), "gbps_median": round(med, 2), "gbps_max": round(gbps[-1], 2),
+         "ms_median": round(statistics.median(times) * 1e3, 3), "iters": len(times), "bytes": int(nbytes),
+         "spread": round((gbps[-1] - gbps[0]) / med, 4) if med else None}
+    r["unstable"] = bool(r["spread"] is not None and r["spread"] > 0.10)
+    if peak:
+        r["pct_peak_median"] = round(100.0 * med / peak, 1)
+        r["pct_peak_max"] = round(100.0 * gbps[-1] / peak, 1)
+    return r
+
+def _own_evidence(rel, qn, node, jit):
+    # evidence found in THIS function body (nested defs included): list of (tier, symbol, line)
+    out = []
+    for n in _walk(node):
+        sym = None
+        if isinstance(n, ast.Call):
+            f = n.func
+            if isinstance(f, ast.Subscript):
+                nm = f.value.id if isinstance(f.value, ast.Name) else getattr(f.value, "attr", "")
+                if nm in jit:
+                    out.append(("shared", f"triton:{nm}", n.lineno))
+            nm = f.id if isinstance(f, ast.Name) else getattr(f, "attr", "")
+            if "portable_" in nm or "gpu_port" in nm:
+                out.append(("single", nm, n.lineno))
+            elif nm in ("load_ext", "get_ext") or nm == "kyojin_ext":
+                out.append(("shared", "csrc:" + nm, n.lineno))
+            elif nm in ("metal_kernel", "_kern"):
+                out.append(("kernel", "mx.fast.metal_kernel", n.lineno))
+            elif nm in ("load_inline", "load", "CDLL") and ("cpp_extension" in ast.dump(f) or "ctypes" in ast.dump(f)):
+                out.append(("kernel", nm, n.lineno))
+        elif isinstance(n, (ast.ImportFrom, ast.Import)):
+            names = [x.name for x in n.names] + [getattr(n, "module", "") or ""]
+            for nm in names:
+                if nm.endswith("portable_glue") or nm.endswith("gpu_port_glue"):
+                    out.append(("single", nm, n.lineno))
+                elif nm.endswith("cuda_drv"):
+                    out.append(("kernel", nm, n.lineno))
+    return out
+
+def _start_resident(cell: dict, d: str, log) -> dict:
+    os.makedirs(d, exist_ok=True)
+    env = {**os.environ, **server_env(cell)}
+    srv_log = open(os.path.join(d, "server.log"), "w")
+    proc = subprocess.Popen(argv_of(cell), env=env, stdout=srv_log, stderr=subprocess.STDOUT, start_new_session=True)
+    mem = MemSampler(proc.pid, gpu=cell.get("gpu_mem", True))
+    mem.start()
+    t0 = time.monotonic()
+    try:
+        model, ready_s = wait_ready(f"http://127.0.0.1:{cell['port']}", proc, float(cell["health_timeout_s"]), cell.get("model"))
+    except RuntimeError:
+        mem.stop()
+        stop_server(proc, float(cell["stop_timeout_s"]))
+        srv_log.close()
+        raise
+    log(f"[sweep] resident server {os.path.basename(d)} ({cell['name']}): ready in {ready_s:.1f} s (model {model})")
+    return {"proc": proc, "mem": mem, "srv_log": srv_log, "t0": t0, "model": model, "ready_s": round(ready_s, 1), "d": d,
+            "cell": cell["name"], "cells_run": []}
+
+def served_prefill_chunk(m, ctx: int, ex=None) -> tuple[int, str]:
+    """Return (chunk_rows, source) matching the server's default prefill chunk for this model/backend/ctx."""
+    if m.xp == "mlx":
+        from kyojin_core.server import mlx_engine as ME
+        from kyojin_core.backends import mlx_memory
+        from kyojin_core.server import mlx_meta
+        _, chunk_of = ME.stepper_builder(getattr(m.g, "model_type", ""))
+        ch = int(chunk_of(ctx))
+        if os.environ.get("KYOJIN_MLX_CHUNK"):
+            return ch, "env:KYOJIN_MLX_CHUNK"
+        ced_pack = False
+        acfg = mlx_memory._ced_attn_cfg(m.g)
+        if acfg is not None:
+            try:
+                from kyojin_core.engine import ced as CED
+                ced_pack = CED.plan(acfg) is not None
+            except Exception:
+                ced_pack = False
+        if ced_pack and os.environ.get("KYOJIN_MLX_CED_CHUNK"):
+            return int(os.environ["KYOJIN_MLX_CED_CHUNK"]), "env:KYOJIN_MLX_CED_CHUNK"
+        src = "mlx_engine.stepper_builder"
+        if ced_pack:
+            ch, src = 8192, "mlx_engine.ced"
+        if ch > 512 and m.mx is not None:
+            try:
+                free = mlx_memory.free_unified_bytes(m.mx)
+                ram = mlx_memory._ram_bytes()
+                active = int(m.mx.get_active_memory()) if hasattr(m.mx, "get_active_memory") else 0
+                heavy = ram > 0 and active > ME.HEAVY_WEIGHTS_FRAC * ram
+                fit = mlx_meta.budget_chunk(ch, free, row_bytes=ME.HEAVY_ROW_BYTES if heavy else ME.CHUNK_ROW_BYTES)
+                if fit != ch:
+                    return fit, f"mlx_engine.budget_chunk({ch}->{fit})"
+            except Exception:
+                pass
+        return ch, src
+    from kyojin_core.spec import graph_spec as GS
+    ch = int(GS._default_prefill_chunk(m.be, prompt_len=ctx))
+    big = int(GS.prefill_big_chunk(ch, int(ctx), be=m.be, ex=ex))
+    if big != ch:
+        return big, f"graph_spec.prefill_big_chunk({ch}->{big})"
+    return ch, "graph_spec._default_prefill_chunk"
+
+def case_combine(glue, dev, dtype, wdt, T=3, K=5, D=40, E=9):
+    g = torch.Generator().manual_seed(5)
+    sel = torch.stack([torch.randperm(E, generator=g)[:K] for _ in range(T)])
+    w = torch.rand(T, K, generator=g).to(wdt).to(dev)
+    flat = sel.reshape(-1).tolist()
+    order = sorted(range(T * K), key=lambda i: (flat[i], i))
+    ys = torch.randn(T * K, D, generator=g).to(dtype).to(dev)
+    pos = {i: r for r, i in enumerate(order)}
+    per = [sorted(range(t * K, (t + 1) * K), key=lambda i: (flat[i], i)) for t in range(T)]
+    tab = torch.tensor([[[pos[i] for i in r] for r in per], [list(r) for r in per]], dtype=torch.int32, device=dev)
+    idx = [torch.tensor([i // K], device=dev) for i in order]
+    wf = w.reshape(-1)
+
+    def ref():
+        out = torch.zeros(T, D, dtype=dtype, device=dev)
+        for r, i in enumerate(order):
+            out.index_add_(0, idx[r], (ys[r:r + 1] * wf[i]).to(dtype))
+        return out
+    return (lambda: glue.moe_combine(ys, w, tab, T, K, dtype)), ref, TOL_COMBINE[dtype]
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--iters", type=int, default=4096)
+    ap.add_argument("--tgs", type=int, default=4096)
+    ap.add_argument("--reps", type=int, default=5)
+    ap.add_argument("--tiles", type=lambda t: [tuple(int(v) for v in x.split("x")) for x in t.split(",")], default="32x32x64,64x32x64",
+                    help="MTxNxK matmul2d tiles")
+    a = ap.parse_args()
+    k = mx.fast.metal_kernel(name="kyojin_nax_peak", input_names=["a"], output_names=["y"], source=SRC, header=HEADER)
+    res = {"device": mx.device_info().get("device_name"), "iters": a.iters, "tgs": a.tgs, "tflops": {}}
+    for dt, ta, tc in ((mx.float16, mx.float16, mx.float32), (mx.int8, mx.int8, mx.int32)):
+     for (MT, NN, KK) in a.tiles:
+        A = (mx.random.normal((MT, KK)) * 2).astype(dt); mx.eval(A)
+
+        def run():
+            return k(inputs=[A], template=[("TA", ta), ("TC", tc), ("MT", MT), ("NN", NN), ("KK", KK), ("ITERS", a.iters)], grid=(a.tgs * 128, 1, 1), threadgroup=(128, 1, 1),
+                     output_shapes=[(a.tgs * 4,)], output_dtypes=[mx.float32])[0]
+        mx.eval(run())
+        best = 1e9
+        for _ in range(a.reps):
+            mx.synchronize(); t0 = time.perf_counter(); y = run(); mx.eval(y); mx.synchronize(); best = min(best, time.perf_counter() - t0)
+        assert bool(mx.isfinite(y).all())
+        res["tflops"][f"{str(dt).split(chr(46))[-1]} {MT}x{NN}x{KK}"] = round(2.0 * MT * NN * KK * a.iters * a.tgs * 4 / best / 1e12, 1)
+    print(json.dumps(res))
+
+def parse_list(text: str):
+    """[(kind, pattern, dst)] with kind in keep / drop / rename"""
+    rules = []
+    for raw in text.splitlines():
+        line = raw.split("#", 1)[0].strip()
+        if not line:
+            continue
+        if "->" in line:
+            src, dst = (x.strip() for x in line.split("->", 1))
+            rules.append(("rename", src, dst))
+        elif line.startswith("!"):
+            rules.append(("drop", line[1:].strip().rstrip("/"), None))
+        else:
+            rules.append(("keep", line.rstrip("/"), None))
+    return rules
+
+def long_doc(root, count_tokens, target):
+    """repo files concatenated until ~target tokens (count_tokens(text) -> n)"""
+    parts, files = [], []
+    for sub in ("kyojin_core/graph", "kyojin_core/backends/cuda", "kyojin_core/spec/heads", "kyojin_core/server", "docs"):
+        d = os.path.join(root, sub)
+        for f in sorted(os.listdir(d)) if os.path.isdir(d) else []:
+            if f.endswith((".py", ".md")):
+                files.append(os.path.join(sub, f))
+    text = ""
+    for f in files:
+        s = open(os.path.join(root, f), errors="replace").read()
+        text += f"### File {f}\n```\n{s}\n```\n\n"
+        if len(text) > target * 3 and count_tokens(text) >= target:
+            break
+    while count_tokens(text) > target:                     # trim to the target (cut on a line)
+        text = text[:int(len(text) * target / count_tokens(text) * 0.99)]
+        text = text[:text.rfind("\n") + 1]
+    return text
+
+class T:
+    """with T('stage'): ...  accumulates wall seconds and the MLX peak (GiB) per stage (callers mx.eval inside the block before leaving)."""
+    def __init__(self, name): self.name = name
+    def __enter__(self):
+        mx.reset_peak_memory(); self.t0 = time.perf_counter()
+    def __exit__(self, *a):
+        STAGE[self.name] += time.perf_counter() - self.t0
+        PEAK[self.name] = max(PEAK[self.name], mx.get_peak_memory() / 2**30)
+
+def main(argv=None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    todo = plan()
+    if "--apply" in argv:
+        for f, text in todo.items():
+            with open(os.path.join(ROOT, f), "w", encoding="utf-8") as fh:
+                fh.write(text)
+        print(f"spdx: {len(todo)} files written")
+        return 0
+    for f in sorted(todo):
+        print(f)
+    print(f"spdx: {len(todo)} files to change")
+    return 1 if todo else 0
+
+def passkey_aborted(pk):
+    """reason string when a passkey request did not complete (aborted stream / transport error), else None."""
+    if not isinstance(pk, dict):
+        return None
+    if pk.get("status") == "ABORTED" or pk.get("aborted"):
+        return str(pk.get("aborted") or pk.get("error") or "passkey request aborted")[:200]
+    if pk.get("error"):
+        return str(pk["error"])[:200]
+    if "completion_tokens" in pk and pk["completion_tokens"] is None:
+        return "completion_tokens is None (stream incomplete)"
+    if "tok_s" in pk and pk["tok_s"] is None and pk.get("completion_tokens") is None:      # a counted reply is complete: its tokens may arrive in one
+        return "tok_s is None (stream incomplete)"                                         # flush, too close together to time, and still hold the key
+    return None
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--fmt", default="q3_k")
+    ap.add_argument("--M", default="1,2,4")
+    ap.add_argument("--bw", type=float, default=857.0, help="GB/s floor")
+    ap.add_argument("--check", action="store_true", help="relative error of every shape/M vs the fp16-dequantized matrix (x is q8_1-quantized in the kernel: ~1e-2 is a pass)")
+    ap.add_argument("--pool_mb", type=int, default=512, help="cycle weights through this much memory so L2 stays cold")
+    a = ap.parse_args()
+    ext = load_ext()
+    kern = getattr(ext, f"fq_gemv_{a.fmt}_q8")
+    bb = BYTES[a.fmt]
+    for K, N in SHAPES:
+        wbytes = (K // 256) * bb * N
+        pool = max(2, a.pool_mb * 2**20 // wbytes)
+        shp = (N, K // 32, 34) if a.fmt == "q8_0" else (N, (K // 256) * bb)
+        ws = [torch.randint(0, 255, shp, dtype=torch.uint8, device="cuda") for _ in range(pool)]
+        if a.check and a.fmt == "q8_0":
+            for w in ws:
+                w[:, :, 0] = 0x47
+                w[:, :, 1] = 0x24      # d = 0.01 (fp16 0x2447)
+        if a.check and a.fmt == "q3_k":
+            for w in ws:
+                v = w.view(N, K // 256, bb)
+                v[:, :, 108:110] = torch.tensor([0x47, 0x24], dtype=torch.uint8, device="cuda")   # d = 0.01 (fp16 0x2447)
+        for M in [int(m) for m in a.M.split(",")]:
+            x = (torch.randn(M, K, device="cuda") * 0.3).half()
+            qb = ext.fq_q8_scratch(0, M, K)
+            ext.fq_quant_q8_1_rows(x, qb)
+            out = torch.empty(M, N, dtype=torch.float16, device="cuda")
+            if a.check:
+                w16 = torch.empty(N, K, dtype=torch.float16, device="cuda")
+                getattr(ext, f"fq_dequant_{a.fmt}")(ws[0], w16)
+                ref = x.float() @ w16.float().t()
+                kern(qb, ws[0], out)
+                torch.cuda.synchronize()
+                print(f"  check {a.fmt} K={K} N={N} M={M} rel err {float((out.float() - ref).norm() / ref.norm()):.3e}", flush=True)
+            us = graph_us(lambda: [kern(qb, w, out) for w in ws]) / pool
+            fl = wbytes / a.bw / 1e3
+            print(f"{a.fmt} K={K:6d} N={N:6d} M={M} {wbytes/1e6:7.1f} MB  {us:7.1f} us  floor {fl:6.1f} us  {100*fl/us:5.1f}%", flush=True)
+        del ws
+
+def one(seed, prof=None):
+    for k in T:
+        T[k], N[k] = 0.0, 0
+    ids = ids_for(seed)
+    torch.cuda.synchronize()
+    t = time.time()
+    if prof is None:
+        gs.generate(ids, 1)
+    else:
+        with prof:
+            gs.generate(ids, 1)
+    torch.cuda.synchronize()
+    dt = time.time() - t
+    print(f"seed {seed}: {len(ids)} rows {dt:.3f} s = {len(ids) / dt:.0f} tok/s | model run {T['run']:.3f} s x{N['run']} | head prefill_chunk {T['head']:.3f} s x{N['head']} | rest {dt - T['run'] - T['head']:.3f} s", flush=True)
+    return dt

@@ -1,224 +1,39 @@
 [build-system]
-requires = ["setuptools>=77", "wheel", "ninja"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "exllamav3"
-description = "Inference library for running local LLMs on modern consumer GPUs"
-dynamic = ["version"]
-readme = "README.md"
-requires-python = ">=3.10.11"
+name = "kyojin-core"
+version = "2.0.0"
+description = "Kyojin engine core: model-agnostic serving core, block catalog, per-block backends"
+requires-python = ">=3.11"
 license = "MIT"
-authors = [{ name = "turboderp" }]
-keywords = ["llm", "inference", "gpu", "quantization", "llama"]
-classifiers = [
-    "Programming Language :: Python :: 3",
-    "Topic :: Scientific/Engineering :: Artificial Intelligence",
-]
-dependencies = [
-    "torch>=2.6.0",
-    "tokenizers>=0.21.1",
-    "numpy>=2.1.0",
-    "rich",
-    "typing_extensions",
-    "safetensors>=0.3.2",
-    "ninja",
-    "pillow",
-    "pyyaml",
-    "marisa_trie",
-    "pydantic",
-    "llguidance>=1.7.0",
-    # Required by tools/{glm,mimo,qwen}/serve.py (already in
-    # requirements.txt, was missing here so the Nix venv lacked them).
-    "aiohttp",
-    "jinja2",
-    "triton-windows; platform_system == 'Windows'",
-]
+license-files = ["LICENSE", "NOTICE", "THIRD_PARTY_LICENSES"]
+dependencies = ["numpy", "pillow", "jinja2", "tokenizers>=0.20,<1", "pyyaml"]   # pillow: image inputs; jinja2: chat templates (kyojin_core/chat); tokenizers: every engine; pyyaml: ux/connect hermes YAML merge
 
 [project.optional-dependencies]
-eval = [
-    "transformers>=4.50.0",
-    "datasets",
-    "gguf>=0.14.0",
-    "llama-cpp-python",
-    "human_eval==1.0.3",
-    "matplotlib>=3.10.0",
-    "numpy>=2.0.0",
-    "pandas>=2.2.0",
-    "seaborn>=0.13.2",
-    "tabulate",
-]
-examples = [
-    "blessed",
-    "prompt_toolkit",
-    "pyperclip",
-    "requests",
-    "pydantic",
-]
-cu124 = [
-    "torch>=2.6.0",
-]
-cu126 = [
-    "torch>=2.6.0",
-]
-cu128 = [
-    "torch>=2.6.0",
-]
-cu129 = [
-    "torch>=2.6.0",
-]
-cu130 = [
-    "torch>=2.6.0",
-]
-cu132 = [
-    "torch>=2.6.0",
-]
-# ROCm install from the lock (AMD multi-arch index, see install.md).
-# The CUDA extras above stay for Nvidia users; the AMD pins live in the
-# rocm extra (plus the flake selection) only. Pinned to the verified set
-# (doc/install.md); bump the whole set deliberately, then re-verify
-# `nix build .#exllamav3`.
-rocm = [
-    "torch[device-gfx1151]==2.14.0+rocm10.1.0a20260822",
-    "rocm[devel,device-gfx1151]==10.1.0a20260822",
-    # Full ROCm stack pinned explicitly: uv only honors index sources
-    # for direct requirements (transitive lookups fall back to PyPI,
-    # where these builds cannot exist), so every AMD package is listed
-    # even when also pulled transitively (same pins, by construction).
-    "triton==3.8.0+git675c5987.rocm10.1.0a20260822",
-    "rocm-sdk-core==10.1.0a20260822",
-    "rocm-sdk-libraries==10.1.0a20260822",
-    "rocm-sdk-devel==10.1.0a20260822",
-    "rocm-sdk-device-gfx1151==10.1.0a20260822",
-    "rocm-bootstrap==0.1.0",
-    "amd-torch-device-gfx1151==2.14.0+rocm10.1.0a20260822",
-    "amd-torch-device-gfx115x==2.14.0+rocm10.1.0a20260822",
-]
+# Backend extras. tests/tools/test_license_deps.py checks every third-party import of kyojin_core is declared here or in the base.
+# rocm: torch comes from the ROCm index for the card (pip install --index-url https://rocm.nightlies.amd.com/v2/<arch>/ torch, see docker/Dockerfile);
+# a plain `torch` requirement here would pull the CUDA wheel from PyPI. Triton ships with the torch wheels on Linux.
+chat = ["jinja2", "jsonschema"]           # jsonschema: structured-output validation (chat/ernie_decoding)
+test = ["pytest>=8", "numpy", "jinja2"]
+torch = ["torch", "safetensors"]          # safetensors: torch-side pack readers (weights/fastload, ernie55*)
+cuda = ["torch", "safetensors", "ninja", "setuptools", "cuda-python"]   # cuda.bindings: NVRTC + driver for the qdec attention kernels (without it: Triton split)
+rocm = ["safetensors", "ninja", "setuptools"]   # ninja, setuptools: the native extension build (python -m kyojin_core.ext.build)
+mlx = ["mlx==0.32.4", "mlx-lm", "mlx-vlm"]   # Mac backend (backends/mlx*, ext/mlx), mlx pinned to the tested release; mlx-vlm: the GLM-5.x modules ext/mlx patches
+add = ["huggingface_hub"]                 # kyojin-add <hub id>: snapshot_download
+reference = ["transformers", "llama-cpp-python"]   # kyojin-add reference checks (add/reference.py, add/wire.py AutoTokenizer)
 
-[tool.setuptools]
-package-dir = { "" = "." }
-include-package-data = true
+[project.scripts]
+kyojin = "kyojin_core.cli:main"
+kyojin-add = "kyojin_core.add.__main__:main"
+kyojin-fastpath = "kyojin_core.fastpath:main"
 
 [tool.setuptools.packages.find]
-include = ["exllamav3*"]
+include = ["kyojin_core*"]
 
 [tool.setuptools.package-data]
-exllamav3 = [
-    "py.typed",
-    "util/hadamard_data/*",
-    "kernel_seed/*.tar.xz",
-    "model/dense_gemm_tune_seed.txt",
-    "conversion/standard_cal_data/*.utf8",
-    "exllamav3_ext/**/*",
-    "**/*.hip",
-    # CPU bounds-proof markers (e.g. attention_fn/qsa_proof/*.ok):
-    # require_proof() reads them next to the installed module; without
-    # them every install falls back to the Triton pair (same class of
-    # bug as the missing .hip kernels).
-    "**/*.ok",
-]
+"kyojin_core" = ["weights/tables/*.json", "spec/tables/*.json", "chat/assets/*", "ext/LICENSE", "ext/ck_fmha/*", "ext/csrc/**/*", "ext/attn_fn/cu/*", "ext/attn_fn/*.hip", "ext/fla/LICENSE", "ext/fla/hip/*.hip", "ext/hc_fn/*.hip", "weights/rowtable_io.c", "backends/*.c", "backends/rocm/kernels/*.hip", "backends/tunable/*.csv", "backends/tunable/*.txt", "tune/seed/*.json", "tune/seed/*.txt", "ux/*.json", "weights/vocab/*.json"]
 
-[tool.setuptools.dynamic]
-version = { attr = "exllamav3.version.__version__" }
-
-[tool.uv]
-package = true
-# AMD's nightly index versions everything pre-release (10.1.0a...); the
-# rocm extra cannot resolve without this. Plain `uv lock` (no --upgrade)
-# keeps existing pins, so this only affects newly-resolved requirements.
-prerelease = "allow"
-conflicts = [
-    [
-        { extra = "cu124" },
-        { extra = "cu126" },
-        { extra = "cu128" },
-        { extra = "cu129" },
-        { extra = "cu130" },
-        { extra = "cu132" },
-        { extra = "rocm" },
-    ],
-]
-
-[tool.uv.sources]
-torch = [
-    { index = "pytorch-cu124", extra = "cu124" },
-    { index = "pytorch-cu126", extra = "cu126" },
-    { index = "pytorch-cu128", extra = "cu128" },
-    { index = "pytorch-cu129", extra = "cu129" },
-    { index = "pytorch-cu130", extra = "cu130" },
-    { index = "pytorch-cu132", extra = "cu132" },
-    { index = "rocm", extra = "rocm" },
-]
-# Everything below only exists on AMD's index. The index is explicit,
-# so each needs its own entry to be consulted. triton is scoped to the
-# rocm extra: it exists on PyPI too, and the CUDA branches must keep
-# resolving it from there.
-triton = [
-    { index = "rocm", extra = "rocm" },
-]
-rocm = [
-    { index = "rocm" },
-]
-rocm-bootstrap = [
-    { index = "rocm" },
-]
-rocm-sdk-core = [
-    { index = "rocm" },
-]
-rocm-sdk-libraries = [
-    { index = "rocm" },
-]
-rocm-sdk-devel = [
-    { index = "rocm" },
-]
-rocm-sdk-device-gfx1151 = [
-    { index = "rocm" },
-]
-amd-torch-device-gfx1151 = [
-    { index = "rocm" },
-]
-amd-torch-device-gfx115x = [
-    { index = "rocm" },
-]
-
-
-[[tool.uv.index]]
-name = "pytorch-cu124"
-url = "https://download.pytorch.org/whl/cu124"
-explicit = true
-
-[[tool.uv.index]]
-name = "pytorch-cu126"
-url = "https://download.pytorch.org/whl/cu126"
-explicit = true
-
-[[tool.uv.index]]
-name = "pytorch-cu128"
-url = "https://download.pytorch.org/whl/cu128"
-explicit = true
-
-[[tool.uv.index]]
-name = "pytorch-cu129"
-url = "https://download.pytorch.org/whl/cu129"
-explicit = true
-
-[[tool.uv.index]]
-name = "pytorch-cu130"
-url = "https://download.pytorch.org/whl/cu130"
-explicit = true
-
-[[tool.uv.index]]
-name = "pytorch-cu132"
-url = "https://download.pytorch.org/whl/cu132"
-explicit = true
-
-[[tool.uv.index]]
-name = "rocm"
-url = "https://rocm.nightlies.amd.com/whl-multi-arch/"
-explicit = true
-# NOTE: this index serves bare links with no hashes, so `uv lock` cannot
-# record any. The cp312/linux artifacts used by Nix carry hand-backfilled
-# `hash = "sha256:..."` entries in uv.lock (converted from verified pins
-# via `nix hash convert --hash-algo sha256 --from nix32 --to base16`).
-# If a future re-lock drops them, Nix evaluation fails loudly asking for
-# a sha256 (`uv lock --check` does NOT verify hashes) — re-add them.
+[tool.pytest.ini_options]
+testpaths = ["tests"]

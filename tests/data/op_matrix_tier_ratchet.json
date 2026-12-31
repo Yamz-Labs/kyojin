@@ -1,0 +1,11 @@
+{
+ "cuda": {
+  "fallback": 0
+ },
+ "mlx": {
+  "fallback": 2
+ },
+ "rocm": {
+  "fallback": 1
+ }
+}

@@ -1,0 +1,23 @@
+# name	count	total_ms  (torch profiler kernel summary shape; one decode step, generic names)
+Cijk_Ailk_Bljk_BBS_BH_MT64x64x32_SN_1LDSB0	1290	9.870
+void cutlass::Kernel<cutlass_80_wmma_tensorop_bf16_s161616gemm_bf16_16x16_128x1_tn_align8>	64	1.120
+nvjet_sm90_tst_128x64_64x6_2x1_v_bz_TNN	43	0.950
+void exl3_trellis_gemv_kernel<4>(half const*, unsigned short const*, half*)	860	6.400
+void flash_fwd_splitkv_kernel<Flash_fwd_kernel_traits<128, 64, 64, 4>>	43	2.050
+mla_decode_attn_kernel(bf16*, bf16*, int)	43	1.730
+void swa_window_kernel<64>(float*, float const*)	21	0.310
+void rms_norm_kernel<bf16>(bf16*, bf16 const*, float)	129	0.640
+void rotary_embedding_kernel<bf16, true>(long*, bf16*, bf16*)	43	0.480
+void moe_topk_softmax_kernel<float, 8>(float*, int*, int)	42	0.700
+void grouped_gemm_expert_kernel<bf16>(bf16 const*, int const*)	84	5.900
+void at::native::index_add_kernel<float>(float*, long*, float*)	42	0.390
+void scatter_gather_kernel<int>(int*, long*)	42	0.210
+void softmax_warp_forward<float, float, float, 10>(float*, float const*)	43	0.150
+void at::native::vectorized_elementwise_kernel<4, CUDAFunctor_add<bf16>>	412	0.880
+void at::native::elementwise_kernel<128, 2>(TensorIteratorBase&)	300	0.510
+void at::native::cat_kernel<bf16>(bf16*, CatArrInputTensor*)	86	0.220
+Memcpy DtoD (Device -> Device)	129	0.330
+void at::native::unrolled_elementwise_kernel<direct_copy_kernel_cuda>	150	0.280
+sinkhorn_mhc_gates_kernel(float*, float*)	86	0.900
+lm_head_argmax_kernel(bf16 const*, long*)	1	0.420
+my_mystery_kernel_v7	12	0.260

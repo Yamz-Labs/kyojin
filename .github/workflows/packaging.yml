@@ -1,0 +1,40 @@
+name: packaging
+run-name: Container + Nix build (no push)
+
+# Build only. Nothing here pushes an image or publishes a package: the job has read-only permissions and no registry login.
+# Publishing a release image is a separate, owner-approved step.
+on:
+  pull_request:
+    paths:
+      - 'docker/**'
+      - '.dockerignore'
+      - 'flake.nix'
+      - 'flake.lock'
+      - 'pyproject.toml'
+      - '.github/workflows/packaging.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  container:
+    name: docker build (ROCm gfx1151)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Free disk (the ROCm SDK layer is large)
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL && df -h /
+      - name: Build
+        run: DOCKER_BUILDKIT=1 docker build -f docker/Dockerfile -t kyojin:ci .
+      - name: Smoke (CPU, no GPU on the runner)
+        run: docker run --rm --entrypoint python kyojin:ci -m kyojin_core.server --help > /dev/null
+
+  nix:
+    name: nix flake check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: DeterminateSystems/nix-installer-action@v23
+      - name: nix flake check
+        run: nix flake check --print-build-logs

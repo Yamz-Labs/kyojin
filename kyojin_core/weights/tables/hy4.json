@@ -1,0 +1,746 @@
+{
+ "family": "hy4",
+ "gguf_arch": [
+  "hy_v4_flash"
+ ],
+ "gguf": [
+  [
+   "token_embd.weight",
+   "embed.weight"
+  ],
+  [
+   "output_norm.weight",
+   "final_norm.weight"
+  ],
+  [
+   "output.weight",
+   "head.weight"
+  ],
+  [
+   "per_layer_token_embd.weight",
+   "engram.table.weight"
+  ],
+  [
+   "output_hc_base.weight",
+   "head_hc.base"
+  ],
+  [
+   "output_hc_fn.weight",
+   "head_hc.fn"
+  ],
+  [
+   "output_hc_scale.weight",
+   "head_hc.scale"
+  ],
+  [
+   "blk.{L}.attn_norm.weight",
+   "layers.{L}.attn_norm.weight"
+  ],
+  [
+   "blk.{L}.ffn_norm.weight",
+   "layers.{L}.ffn_norm.weight"
+  ],
+  [
+   "blk.{L}.post_attention_norm.weight",
+   "layers.{L}.post_attn_norm.weight"
+  ],
+  [
+   "blk.{L}.post_ffw_norm.weight",
+   "layers.{L}.post_ffn_norm.weight"
+  ],
+  [
+   "blk.{L}.attn_q_a.weight",
+   "layers.{L}.attn.q_a.weight"
+  ],
+  [
+   "blk.{L}.attn_q_a_norm.weight",
+   "layers.{L}.attn.q_a_norm.weight"
+  ],
+  [
+   "blk.{L}.attn_q_b.weight",
+   "layers.{L}.attn.q_b.weight"
+  ],
+  [
+   "blk.{L}.attn_kv_a_mqa.weight",
+   "layers.{L}.attn.kv_a.weight"
+  ],
+  [
+   "blk.{L}.attn_kv_a_norm.weight",
+   "layers.{L}.attn.kv_a_norm.weight"
+  ],
+  [
+   "blk.{L}.attn_k_b.weight",
+   "layers.{L}.attn.k_b.weight"
+  ],
+  [
+   "blk.{L}.attn_v_b.weight",
+   "layers.{L}.attn.v_b.weight"
+  ],
+  [
+   "blk.{L}.attn_output.weight",
+   "layers.{L}.attn.o.weight"
+  ],
+  [
+   "blk.{L}.attn_gate.weight",
+   "layers.{L}.attn.gate.weight"
+  ],
+  [
+   "blk.{L}.attn_sinks.weight",
+   "layers.{L}.attn.sinks"
+  ],
+  [
+   "blk.{L}.indexer.attn_q_b.weight",
+   "layers.{L}.attn.indexer.q_b.weight"
+  ],
+  [
+   "blk.{L}.indexer.attn_k.weight",
+   "layers.{L}.attn.indexer.k.weight"
+  ],
+  [
+   "blk.{L}.indexer.k_norm.weight",
+   "layers.{L}.attn.indexer.k_norm.weight"
+  ],
+  [
+   "blk.{L}.indexer.proj.weight",
+   "layers.{L}.attn.indexer.proj.weight"
+  ],
+  [
+   "blk.{L}.indexer_compressor_ape.weight",
+   "layers.{L}.attn.indexer.compressor.ape.weight"
+  ],
+  [
+   "blk.{L}.indexer_compressor_gate.weight",
+   "layers.{L}.attn.indexer.compressor.gate.weight"
+  ],
+  [
+   "blk.{L}.indexer_compressor_norm.weight",
+   "layers.{L}.attn.indexer.compressor.norm.weight"
+  ],
+  [
+   "blk.{L}.indexer_compressor_value.weight",
+   "layers.{L}.attn.indexer.compressor.value.weight"
+  ],
+  [
+   "blk.{L}.ffn_gate.weight",
+   "layers.{L}.mlp.gate.weight"
+  ],
+  [
+   "blk.{L}.ffn_up.weight",
+   "layers.{L}.mlp.up.weight"
+  ],
+  [
+   "blk.{L}.ffn_down.weight",
+   "layers.{L}.mlp.down.weight"
+  ],
+  [
+   "blk.{L}.ffn_gate_inp.weight",
+   "layers.{L}.moe.router.weight"
+  ],
+  [
+   "blk.{L}.exp_probs_b.bias",
+   "layers.{L}.moe.router.bias"
+  ],
+  [
+   "blk.{L}.ffn_gate_exps.weight",
+   "layers.{L}.moe.experts.gate.weight"
+  ],
+  [
+   "blk.{L}.ffn_up_exps.weight",
+   "layers.{L}.moe.experts.up.weight"
+  ],
+  [
+   "blk.{L}.ffn_down_exps.weight",
+   "layers.{L}.moe.experts.down.weight"
+  ],
+  [
+   "blk.{L}.ffn_gate_shexp.weight",
+   "layers.{L}.moe.shared.gate.weight"
+  ],
+  [
+   "blk.{L}.ffn_up_shexp.weight",
+   "layers.{L}.moe.shared.up.weight"
+  ],
+  [
+   "blk.{L}.ffn_down_shexp.weight",
+   "layers.{L}.moe.shared.down.weight"
+  ],
+  [
+   "blk.{L}.ffn_routed_up.weight",
+   "layers.{L}.moe.routed_up.weight"
+  ],
+  [
+   "blk.{L}.ffn_routed_down.weight",
+   "layers.{L}.moe.routed_down.weight"
+  ],
+  [
+   "blk.{L}.engram_gate.weight",
+   "layers.{L}.engram.gate.weight"
+  ],
+  [
+   "blk.{L}.engram_kv.weight",
+   "layers.{L}.engram.kv.weight"
+  ],
+  [
+   "blk.{L}.engram_kv_b.weight",
+   "layers.{L}.engram.kv_b.weight"
+  ],
+  [
+   "blk.{L}.engram_lookup_norm.weight",
+   "layers.{L}.engram.lookup_norm.weight"
+  ],
+  [
+   "blk.{L}.engram_pre_gamma.weight",
+   "layers.{L}.engram.pre_gamma.weight"
+  ],
+  [
+   "blk.{L}.engram_hc_scale.weight",
+   "layers.{L}.engram.hc_scale.weight"
+  ],
+  [
+   "blk.{L}.nextn.eh_proj.weight",
+   "layers.{L}.mtp.eh_proj.weight"
+  ],
+  [
+   "blk.{L}.nextn.enorm.weight",
+   "layers.{L}.mtp.enorm.weight"
+  ],
+  [
+   "blk.{L}.nextn.hnorm.weight",
+   "layers.{L}.mtp.hnorm.weight"
+  ],
+  [
+   "blk.{L}.nextn.shared_head_norm.weight",
+   "layers.{L}.mtp.shared_head_norm.weight"
+  ],
+  [
+   "blk.{L}.hc_attn_base.weight",
+   "layers.{L}.hc.attn.base"
+  ],
+  [
+   "blk.{L}.hc_attn_fn.weight",
+   "layers.{L}.hc.attn.fn"
+  ],
+  [
+   "blk.{L}.hc_attn_scale.weight",
+   "layers.{L}.hc.attn.scale"
+  ],
+  [
+   "blk.{L}.hc_ffn_base.weight",
+   "layers.{L}.hc.ffn.base"
+  ],
+  [
+   "blk.{L}.hc_ffn_fn.weight",
+   "layers.{L}.hc.ffn.fn"
+  ],
+  [
+   "blk.{L}.hc_ffn_scale.weight",
+   "layers.{L}.hc.ffn.scale"
+  ]
+ ],
+ "hf": [
+  [
+   "model.dfly_layers.mtp_fusion.enorm.weight",
+   "dfly.fusion.enorm.weight"
+  ],
+  [
+   "model.dfly_layers.mtp_fusion.hnorm.weight",
+   "dfly.fusion.hnorm.weight"
+  ],
+  [
+   "model.dfly_layers.mtp_fusion.eh_proj.weight",
+   "dfly.fusion.proj.weight"
+  ],
+  [
+   "model.dfly_layers.mtp_fusion.gate",
+   "dfly.fusion.gate"
+  ],
+  [
+   "model.dfly_layers.mtp_fusion.gate1",
+   "dfly.fusion.gate1"
+  ],
+  [
+   "model.dfly_layers.mtp_fusion.gate2",
+   "dfly.fusion.gate2"
+  ],
+  [
+   "model.dfly_layers.{L}.input_layernorm.weight",
+   "dfly.{L}.input_norm.weight"
+  ],
+  [
+   "model.dfly_layers.{L}.self_attn.q_a_proj.weight",
+   "dfly.{L}.attn.q_a.weight"
+  ],
+  [
+   "model.dfly_layers.{L}.self_attn.q_a_layernorm.weight",
+   "dfly.{L}.attn.q_a_norm.weight"
+  ],
+  [
+   "model.dfly_layers.{L}.self_attn.q_b_proj.weight",
+   "dfly.{L}.attn.q_b.weight"
+  ],
+  [
+   "model.dfly_layers.{L}.self_attn.kv_a_proj_with_mqa.weight",
+   "dfly.{L}.attn.kv_a.weight"
+  ],
+  [
+   "model.dfly_layers.{L}.self_attn.kv_a_layernorm.weight",
+   "dfly.{L}.attn.kv_a_norm.weight"
+  ],
+  [
+   "model.dfly_layers.{L}.self_attn.kv_b_proj.weight",
+   "dfly.{L}.attn.kv_b.weight"
+  ],
+  [
+   "model.dfly_layers.{L}.self_attn.linear_gate.weight",
+   "dfly.{L}.attn.gate.weight"
+  ],
+  [
+   "model.dfly_layers.{L}.self_attn.o_proj.weight",
+   "dfly.{L}.attn.o.weight"
+  ],
+  [
+   "model.dfly_layers.{L}.self_attn.post_proj_norm.weight",
+   "dfly.{L}.attn.post_norm.weight"
+  ],
+  [
+   "model.dfly_layers.{L}.post_attention_layernorm.weight",
+   "dfly.{L}.ffn_norm.weight"
+  ],
+  [
+   "model.dfly_layers.{L}.mlp.gate_proj.weight",
+   "dfly.{L}.mlp.gate.weight"
+  ],
+  [
+   "model.dfly_layers.{L}.mlp.up_proj.weight",
+   "dfly.{L}.mlp.up.weight"
+  ],
+  [
+   "model.dfly_layers.{L}.mlp.down_proj.weight",
+   "dfly.{L}.mlp.down.weight"
+  ],
+  [
+   "model.dfly_layers.{L}.self_attn.learnable_sink_param",
+   "dfly.{L}.attn.sinks"
+  ],
+  [
+   "model.dfly_layers.final_norm.weight",
+   "dfly.final_norm.weight"
+  ],
+  [
+   "model.dfly_layers.logit_correction.hidden_norm.weight",
+   "dfly.lc.hidden_norm.weight"
+  ],
+  [
+   "model.dfly_layers.logit_correction.embed_norm.weight",
+   "dfly.lc.embed_norm.weight"
+  ],
+  [
+   "model.dfly_layers.logit_correction.gate_proj.weight",
+   "dfly.lc.gate.weight"
+  ],
+  [
+   "model.dfly_layers.logit_correction.up_proj.weight",
+   "dfly.lc.up.weight"
+  ],
+  [
+   "model.dfly_layers.logit_correction.down_proj.weight",
+   "dfly.lc.down.weight"
+  ],
+  [
+   "model.dfly_layers.logit_correction.out_proj.weight",
+   "dfly.lc.out.weight"
+  ],
+  [
+   "model.dfly_layers.logit_correction.slot_scale",
+   "dfly.lc.slot_scale"
+  ],
+  [
+   "model.dfly_layers.confidence_head.proj.weight",
+   "dfly.conf.weight"
+  ],
+  [
+   "model.dfly_layers.confidence_head.proj.bias",
+   "dfly.conf.bias"
+  ],
+  [
+   "model.hc_head.hc_head_base",
+   "head_hc.base"
+  ],
+  [
+   "model.hc_head.hc_head_fn",
+   "head_hc.fn"
+  ],
+  [
+   "model.hc_head.hc_head_scale",
+   "head_hc.scale"
+  ],
+  [
+   "model.layers.{L}.post_attention_layernorm.weight",
+   "layers.{L}.ffn_norm.weight"
+  ],
+  [
+   "model.layers.{L}.self_attn.post_proj_norm.weight",
+   "layers.{L}.post_attn_norm.weight"
+  ],
+  [
+   "model.layers.{L}.mlp.combine_output_norm.weight",
+   "layers.{L}.post_ffn_norm.weight"
+  ],
+  [
+   "model.layers.{L}.mlp.post_fc2_norm.weight",
+   "layers.{L}.post_ffn_norm.weight"
+  ],
+  [
+   "model.layers.{L}.self_attn.kv_a_proj_with_mqa.weight",
+   "layers.{L}.attn.kv_a.weight"
+  ],
+  [
+   "model.layers.{L}.self_attn.linear_gate.weight",
+   "layers.{L}.attn.gate.weight"
+  ],
+  [
+   "model.layers.{L}.self_attn.learnable_sink_param",
+   "layers.{L}.attn.sinks"
+  ],
+  [
+   "model.layers.{L}.mlp.routed_expert_down_proj.weight",
+   "layers.{L}.moe.routed_down.weight"
+  ],
+  [
+   "model.layers.{L}.mlp.routed_expert_up_proj.weight",
+   "layers.{L}.moe.routed_up.weight"
+  ],
+  [
+   "model.layers.{L}.self_attn.compressed_indexer.query_projection.weight",
+   "layers.{L}.attn.indexer.q_b.weight"
+  ],
+  [
+   "model.layers.{L}.self_attn.compressed_indexer.token_key_projection.weight",
+   "layers.{L}.attn.indexer.k.weight"
+  ],
+  [
+   "model.layers.{L}.self_attn.compressed_indexer.token_key_norm.weight",
+   "layers.{L}.attn.indexer.k_norm.weight"
+  ],
+  [
+   "model.layers.{L}.self_attn.compressed_indexer.head_weight_projection.weight",
+   "layers.{L}.attn.indexer.proj.weight"
+  ],
+  [
+   "model.layers.{L}.self_attn.compressed_indexer.intra_group_ape",
+   "layers.{L}.attn.indexer.compressor.ape.weight"
+  ],
+  [
+   "model.layers.{L}.self_attn.compressed_indexer.key_gate_projection.weight",
+   "layers.{L}.attn.indexer.compressor.gate.weight"
+  ],
+  [
+   "model.layers.{L}.self_attn.compressed_indexer.key_norm.weight",
+   "layers.{L}.attn.indexer.compressor.norm.weight"
+  ],
+  [
+   "model.layers.{L}.self_attn.compressed_indexer.key_value_projection.weight",
+   "layers.{L}.attn.indexer.compressor.value.weight"
+  ],
+  [
+   "model.layers.{L}.hc_attn_layer.hc_pre.hc_base",
+   "layers.{L}.hc.attn.base"
+  ],
+  [
+   "model.layers.{L}.hc_attn_layer.hc_pre.hc_fn",
+   "layers.{L}.hc.attn.fn"
+  ],
+  [
+   "model.layers.{L}.hc_attn_layer.hc_pre.hc_scale",
+   "layers.{L}.hc.attn.scale"
+  ],
+  [
+   "model.layers.{L}.hc_mlp_layer.hc_pre.hc_base",
+   "layers.{L}.hc.ffn.base"
+  ],
+  [
+   "model.layers.{L}.hc_mlp_layer.hc_pre.hc_fn",
+   "layers.{L}.hc.ffn.fn"
+  ],
+  [
+   "model.layers.{L}.hc_mlp_layer.hc_pre.hc_scale",
+   "layers.{L}.hc.ffn.scale"
+  ],
+  [
+   "model.layers.{L}.engram_layer.unified_pre_gamma",
+   "layers.{L}.engram.pre_gamma.weight"
+  ]
+ ],
+ "row_shards": [
+  [
+   "engram.table.weight",
+   "model.layers.{L}.engram_layer.multi_head_embedding.embedding.weight"
+  ]
+ ],
+ "ssd_rows": [
+  "engram.table.weight"
+ ],
+ "hf_vocab": true,
+ "derive": [
+  {
+   "name": "layers.{L}.attn.k_b.weight",
+   "from": [
+    "model.layers.{L}.self_attn.kv_b_proj.weight"
+   ],
+   "ops": [
+    [
+     "split_rows",
+     "qk_nope_head_dim+v_head_dim"
+    ],
+    [
+     "slice",
+     1,
+     0,
+     "qk_nope_head_dim"
+    ],
+    [
+     "permute",
+     0,
+     2,
+     1
+    ]
+   ]
+  },
+  {
+   "name": "layers.{L}.attn.v_b.weight",
+   "from": [
+    "model.layers.{L}.self_attn.kv_b_proj.weight"
+   ],
+   "ops": [
+    [
+     "split_rows",
+     "qk_nope_head_dim+v_head_dim"
+    ],
+    [
+     "slice",
+     1,
+     "qk_nope_head_dim",
+     "qk_nope_head_dim+v_head_dim"
+    ]
+   ]
+  },
+  {
+   "name": "layers.{L}.engram.kv.weight",
+   "from": [
+    "model.layers.{L}.engram_layer.key_projs.0.weight",
+    "model.layers.{L}.engram_layer.key_projs.1.weight",
+    "model.layers.{L}.engram_layer.key_projs.2.weight",
+    "model.layers.{L}.engram_layer.key_projs.3.weight",
+    "model.layers.{L}.engram_layer.value_proj.weight"
+   ],
+   "ops": [
+    [
+     "concat",
+     0
+    ]
+   ]
+  },
+  {
+   "name": "layers.{L}.engram.kv_b.weight",
+   "from": [
+    "model.layers.{L}.engram_layer.key_projs.0.bias",
+    "model.layers.{L}.engram_layer.key_projs.1.bias",
+    "model.layers.{L}.engram_layer.key_projs.2.bias",
+    "model.layers.{L}.engram_layer.key_projs.3.bias",
+    "model.layers.{L}.engram_layer.value_proj.bias"
+   ],
+   "ops": [
+    [
+     "stack"
+    ]
+   ],
+   "dtype": "f32"
+  },
+  {
+   "name": "layers.{L}.engram.gate.weight",
+   "from": [
+    "model.layers.{L}.engram_layer.norm_query.0.weight",
+    "model.layers.{L}.engram_layer.norm_query.1.weight",
+    "model.layers.{L}.engram_layer.norm_query.2.weight",
+    "model.layers.{L}.engram_layer.norm_query.3.weight",
+    "model.layers.{L}.engram_layer.norm_key.0.weight",
+    "model.layers.{L}.engram_layer.norm_key.1.weight",
+    "model.layers.{L}.engram_layer.norm_key.2.weight",
+    "model.layers.{L}.engram_layer.norm_key.3.weight"
+   ],
+   "ops": [
+    [
+     "mul"
+    ],
+    [
+     "stack"
+    ]
+   ],
+   "dtype": "f32"
+  },
+  {
+   "name": "layers.{L}.engram.hc_scale.weight",
+   "from": [
+    "model.layers.{L}.engram_layer.unified_per_hc_scales.0",
+    "model.layers.{L}.engram_layer.unified_per_hc_scales.1",
+    "model.layers.{L}.engram_layer.unified_per_hc_scales.2",
+    "model.layers.{L}.engram_layer.unified_per_hc_scales.3"
+   ],
+   "ops": [
+    [
+     "stack"
+    ]
+   ],
+   "dtype": "f32"
+  },
+  {
+   "name": "layers.{L}.engram.lookup_norm.weight",
+   "from": [
+    "model.layers.{L}.engram_layer.lookup_per_head_norms.0.weight",
+    "model.layers.{L}.engram_layer.lookup_per_head_norms.1.weight",
+    "model.layers.{L}.engram_layer.lookup_per_head_norms.2.weight",
+    "model.layers.{L}.engram_layer.lookup_per_head_norms.3.weight",
+    "model.layers.{L}.engram_layer.lookup_per_head_norms.4.weight",
+    "model.layers.{L}.engram_layer.lookup_per_head_norms.5.weight",
+    "model.layers.{L}.engram_layer.lookup_per_head_norms.6.weight",
+    "model.layers.{L}.engram_layer.lookup_per_head_norms.7.weight",
+    "model.layers.{L}.engram_layer.lookup_per_head_norms.8.weight",
+    "model.layers.{L}.engram_layer.lookup_per_head_norms.9.weight",
+    "model.layers.{L}.engram_layer.lookup_per_head_norms.10.weight",
+    "model.layers.{L}.engram_layer.lookup_per_head_norms.11.weight",
+    "model.layers.{L}.engram_layer.lookup_per_head_norms.12.weight",
+    "model.layers.{L}.engram_layer.lookup_per_head_norms.13.weight",
+    "model.layers.{L}.engram_layer.lookup_per_head_norms.14.weight",
+    "model.layers.{L}.engram_layer.lookup_per_head_norms.15.weight"
+   ],
+   "ops": [
+    [
+     "stack"
+    ]
+   ],
+   "dtype": "f32"
+  }
+ ],
+ "builder_config": {
+  "require": {
+   "enable_ihc": true,
+   "use_mla": true,
+   "gated_mla": true,
+   "gating_type": "elementwise",
+   "learnable_sink": true,
+   "sandwich_norm": true,
+   "full_nope": false,
+   "use_dsa": true,
+   "use_compressed_indexer": true,
+   "compressed_indexer_key_pooling": "gated",
+   "compressed_indexer_skip_fine_select": true,
+   "moe_router_use_sigmoid": true,
+   "n_group": 1,
+   "topk_group": 1,
+   "gate_groups": 1,
+   "o_groups": 1,
+   "attention_bias": false,
+   "hidden_act": "silu",
+   "swa_qk_head_dim": {
+    "key": "qk_head_dim"
+   },
+   "swa_qk_rope_head_dim": {
+    "key": "qk_rope_head_dim"
+   },
+   "swa_v_head_dim": {
+    "key": "v_head_dim"
+   }
+  },
+  "tensors": {
+   "engram_token_map": "model.layers.1.engram_layer.lookup_table"
+  },
+  "map": {
+   "nextn_predict_layers": "num_nextn_predict_layers",
+   "attention.head_count": {
+    "key": "layer_types",
+    "map": {
+     "deepseek_sparse_attention": "num_attention_heads",
+     "sliding_attention": "swa_num_attention_heads"
+    }
+   },
+   "attention.key_length_mla": "qk_head_dim",
+   "attention.value_length_mla": "v_head_dim",
+   "attention.sliding_window": "sliding_window",
+   "attention.sliding_window_pattern": {
+    "key": "layer_types",
+    "map": {
+     "deepseek_sparse_attention": false,
+     "sliding_attention": true
+    }
+   },
+   "rope_parameters": "rope_parameters",
+   "rope.freq_base": "rope_parameters.deepseek_sparse_attention.rope_theta",
+   "rope.freq_base_swa": "rope_parameters.sliding_attention.rope_theta",
+   "attention.indexer.types": {
+    "key": "layer_types",
+    "map": {
+     "deepseek_sparse_attention": true,
+     "sliding_attention": false
+    }
+   },
+   "attention.indexer.head_count": "compressed_indexer_num_attention_heads",
+   "attention.indexer.key_length": "compressed_indexer_head_dim",
+   "attention.indexer.top_k": "compressed_indexer_candidate_topk",
+   "attention.indexer.kpool": "compressed_indexer_compress_ratio",
+   "attention.indexer.kpool_select_tail": {
+    "value": true
+   },
+   "expert_latent_length": "routed_expert_hidden_size",
+   "swiglu_clamp_exp": "swiglu_limit",
+   "expert_gating_func": {
+    "value": 2
+   },
+   "hyper_connection.count": "hc_mult",
+   "hyper_connection.epsilon": "hc_eps",
+   "hyper_connection.magnitude": "hc_magnitude",
+   "ple.layers": {
+    "key": "engram_layer_ids",
+    "add": -1
+   },
+   "ple.ngram_size": "engram_max_ngram_size",
+   "ple.heads_per_ngram": "engram_n_head_per_ngram",
+   "ple.head_vocab_sizes": {
+    "ngram": "primes"
+   },
+   "ple.head_offsets": {
+    "ngram": "offsets"
+   },
+   "ple.layer_multipliers": {
+    "ngram": "multipliers"
+   },
+   "engram.token_map": {
+    "ngram": "token_map"
+   },
+   "engram.pad_token_id": "engram_pad_id",
+   "draft.kv_layers": {
+    "key": "dfly_target_kv_layers",
+    "default": []
+   },
+   "draft.slots": {
+    "key": "dfly_logit_correction_num_slots",
+    "default": 0
+   },
+   "draft.mask_token_id": {
+    "key": "dfly_mask_token_id",
+    "default": 0
+   },
+   "draft.eps": {
+    "key": "dfly_rms_norm_eps",
+    "default": 1e-05
+   },
+   "draft.from_anchor": {
+    "key": "dfly_sample_from_anchor",
+    "default": false
+   },
+   "embedding_length_per_layer_input": {
+    "key": "engram_n_embed_per_ngram",
+    "div": "engram_n_head_per_ngram"
+   }
+  }
+ }
+}

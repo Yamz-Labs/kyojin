@@ -1,0 +1,147 @@
+[
+  {
+    "id": "mistral-5-nano",
+    "name": "Mistral 5 Nano 95B",
+    "repo": "mistralai/NemoChonk-Nano-95B-A7B-Preview",
+    "revision": "001e8a39c5a0559a4da5683056bcc5547f0a2a18",
+    "quant": "MXFP4",
+    "size_gb": 63.3,
+    "backends": ["mlx", "cuda"],
+    "min_ram_gb": 96,
+    "min_vram_gb": 80,
+    "rank": 100,
+    "notes": "Run by us on a 256 GB Mac and a 128 GB Strix Halo."
+  },
+  {
+    "id": "muse-glimmer-1.5",
+    "name": "Muse Glimmer 1.5 30B",
+    "repo": "meta-models/Muse-Glimmer-1.5-30B-NVFP4",
+    "revision": "10be8b0abc62ea899ac715f7d9ad29517b203604",
+    "quant": "NVFP4 + drafter",
+    "size_gb": 19.3,
+    "backends": ["mlx", "cuda"],
+    "min_ram_gb": 36,
+    "min_vram_gb": 23,
+    "rank": 90,
+    "extra": [
+      {"repo": "meta-models/Muse-Glimmer-1.5-30B-NVFP4-assistant", "revision": "29586efd3008f8df8f0c6fd573ec283e3cd85e43", "dir": "drafter"}
+    ],
+    "drafter": "drafter",
+    "notes": "Run by us on a 256 GB Mac, an RTX 3090 and a 128 GB Strix Halo."
+  },
+  {
+    "id": "muse-glimmer-1.5-24gb",
+    "name": "Muse Glimmer 1.5 30B, 3-bit",
+    "repo": "unsloth/Muse-Glimmer-1.5-30B-GGUF",
+    "revision": "3fd47b689ebdc2e160b537717cae869a85e1811a",
+    "files": ["Muse-Glimmer-1.5-30B-UD-Q3_K_XL.gguf"],
+    "quant": "GGUF Q3_K_XL",
+    "size_gb": 16.0,
+    "backends": ["mlx", "cuda"],
+    "min_ram_gb": 24,
+    "min_vram_gb": 18,
+    "rank": 88,
+    "extra": [
+      {"repo": "unsloth/Muse-Glimmer-1.5-30B-GGUF", "revision": "3fd47b689ebdc2e160b537717cae869a85e1811a", "files": ["dflash-Muse-Glimmer-1.5-30B-Q4_K_M.gguf"], "dir": "drafter"}
+    ],
+    "drafter": "drafter/dflash-Muse-Glimmer-1.5-30B-Q4_K_M.gguf",
+    "drafter_gb": 1.9,
+    "drafter_min_vram_gb": 21,
+    "notes": "For 24 to 32 GB Macs and cards of 18 GB and more; with its drafter on cards of 21 GB and more."
+  },
+  {
+    "id": "deepseek-v4.1-flash",
+    "name": "DeepSeek V4.1 Flash",
+    "repo": "Mia-AiLab/DeepSeek-V4.1-Flash-1214-EXL3-v3-2.9bpw",
+    "revision": "deadcf390b3057d7d4b359ba26dc42fb9a071635",
+    "quant": "EXL3 2.9bpw + FP8 Engram",
+    "size_gb": 416.0,
+    "backends": ["mlx"],
+    "min_ram_gb": 256,
+    "min_vram_gb": 0,
+    "rank": 80,
+    "extra": [
+      {"repo": "deepseek-ai/DeepSeek-V4.1-Flash-1214", "revision": "1589ebaad349c28fa53ee02584ff0b48c1728522", "files": ["model-00047-of-00048.safetensors", "model-00048-of-00048.safetensors"]}
+    ],
+    "notes": "For a 256 GB Mac. A 416 GB download (the Engram tables stay on the SSD), so it is never the automatic choice."
+  },
+  {
+    "id": "qwen4-35b-a3b",
+    "name": "Qwen4 35B",
+    "repo": "turboderp/Qwen4-35B-A3B-exl3",
+    "revision": "daa9b5fc34816312ed38e4e3602c59fc47a597d7",
+    "quant": "EXL3 4.17bpw",
+    "size_gb": 41.1,
+    "backends": ["cuda"],
+    "min_ram_gb": 64,
+    "min_vram_gb": 23,
+    "min_host_gb": 48,
+    "rank": 70,
+    "notes": "Run by us on an RTX 3090 and a 128 GB Strix Halo."
+  },
+  {
+    "id": "qwen3.8-27b",
+    "name": "Qwen3.8 27B",
+    "repo": "turboderp/Qwen3.8-27B-exl3",
+    "revision": "516bf129059031c6da9416768ea6b7a1be00a8fc",
+    "quant": "EXL3 4.0bpw",
+    "size_gb": 16.4,
+    "backends": ["mlx", "cuda"],
+    "min_ram_gb": 36,
+    "min_vram_gb": 23,
+    "rank": 60,
+    "notes": "Dense model for code and prose."
+  },
+  {
+    "id": "glm-5.3-flash",
+    "name": "GLM-5.3 Flash",
+    "repo": "yamz-labs/GLM-5.3-Flash-EXL3-Yamz",
+    "revision": "e1c5c9752c4e35e5a06d6b32fef8025a4b3fd8c2",
+    "quant": "EXL3",
+    "size_gb": 100.1,
+    "backends": ["mlx", "cuda"],
+    "min_ram_gb": 120,
+    "min_vram_gb": 120,
+    "rank": 50,
+    "notes": "Run by us on a 128 GB Strix Halo. Close every other large program."
+  },
+  {
+    "id": "qwen3.8-flash-next",
+    "name": "Qwen3.8 Flash-Next",
+    "repo": "yamz-labs/Qwen3.8-Flash-Next-EXL3-Yamz",
+    "revision": "247ef39b06ff0b0fcba76026429e191b44e0e1f8",
+    "quant": "EXL3",
+    "size_gb": 95.4,
+    "backends": ["mlx", "cuda"],
+    "min_ram_gb": 120,
+    "min_vram_gb": 120,
+    "rank": 45,
+    "notes": "Run by us on a 128 GB Strix Halo. Close every other large program."
+  },
+  {
+    "id": "hy4.1-flash",
+    "name": "Hy4.1 Flash",
+    "repo": "RadixArk/Hy4.1-flash-NVFP4",
+    "revision": "1e84bce5843fd80cb48d9bc0c8cfe9bc1b543be9",
+    "quant": "NVFP4",
+    "size_gb": 227.0,
+    "backends": ["cuda"],
+    "min_ram_gb": 120,
+    "min_vram_gb": 120,
+    "rank": 40,
+    "notes": "Run by us on a 128 GB Strix Halo. A 227 GB download. Close every other large program."
+  },
+  {
+    "id": "nanbeige-4.3-3b",
+    "name": "Nanbeige 4.3 3B",
+    "repo": "Mattres/Nanbeige4.3-3B-EXL3-8.0bpw",
+    "revision": "60bd7f8348ba6710eb3bea09906b135b6cb62878",
+    "quant": "EXL3 8.0bpw",
+    "size_gb": 4.6,
+    "backends": ["mlx", "cuda"],
+    "min_ram_gb": 8,
+    "min_vram_gb": 7.5,
+    "rank": 20,
+    "notes": "Small agentic model, for 8 GB machines."
+  }
+]

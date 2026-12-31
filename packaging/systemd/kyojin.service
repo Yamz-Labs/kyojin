@@ -1,0 +1,22 @@
+# Kyojin V2 as a systemd service (Linux, CUDA / ROCm). Copy to /etc/systemd/system/ (or ~/.config/systemd/user/ without User=),
+# edit the paths, then: systemctl daemon-reload && systemctl enable --now kyojin
+[Unit]
+Description=Kyojin V2 OpenAI-compatible server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=kyojin
+WorkingDirectory=/opt/kyojin
+# AMD too: PyTorch for ROCm names its device cuda
+ExecStart=/opt/kyojin/.venv/bin/python -m kyojin_core.server --model /srv/models/pack --device cuda -c 65536 --host 127.0.0.1 --port 8080 --kv-disk /var/cache/kyojin/kvdisk
+# Graceful stop: SIGTERM drains the replies in flight (10 s), then writes every queued disk KV checkpoint
+# (900 s at most). systemd's default (90 s) can cut that write; 120 s leaves room for both.
+KillSignal=SIGTERM
+TimeoutStopSec=120
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

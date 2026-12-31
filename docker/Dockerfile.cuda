@@ -1,0 +1,62 @@
+# syntax=docker/dockerfile:1
+# Plain Dockerfile syntax (no RUN --mount): builds with BuildKit, the legacy builder and podman alike.
+# Kyojin V2 server image for NVIDIA GPUs (CUDA 12.8 torch wheels: Ampere sm_80 / sm_86, Ada sm_89, Hopper sm_90, Blackwell sm_120).
+# Works with docker and podman (+ the NVIDIA container toolkit). The models are NOT in the image: mount them.
+#   docker build -f docker/Dockerfile.cuda -t kyojin:cuda .
+#   docker run --gpus all -v ./pack:/models -p 127.0.0.1:8080:8080 kyojin:cuda -c 32768
+# With the disk KV tier (prefix checkpoints that survive a restart), give the stop time to write them (docker's default kills after 10 s):
+#   docker run --stop-timeout 120 --gpus all -v ./pack:/models -v ./kv:/kv -p 127.0.0.1:8080:8080 kyojin:cuda --kv-disk /kv
+# Arguments after the image name are appended to `python -m kyojin_core.server --model /models --device cuda --host 0.0.0.0 --port 8080`
+# (a later flag wins).
+#
+# Two stages: the builder has nvcc (CUDA devel image) and compiles the native extension for CUDA_ARCHS; the runtime image has no CUDA
+# toolkit (torch's wheels carry the CUDA runtime libraries; Triton brings its own ptxas). Runtime layers, heaviest first:
+#   A: OS + venv with pinned torch + the Python dependencies.  B: the compiled extension.  C: the rest of the tree.
+
+ARG CUDA_IMAGE=nvidia/cuda:12.8.1-devel-ubuntu24.04
+
+FROM ${CUDA_IMAGE} AS build
+SHELL ["/bin/bash", "-c"]
+ENV DEBIAN_FRONTEND=noninteractive PYTHONUNBUFFERED=1
+ARG TORCH_VERSION=2.11.0
+ARG TORCH_INDEX_URL=https://download.pytorch.org/whl/cu128
+# Compute capabilities the extension is compiled for (each one adds build time; 8.6 alone = an RTX 30xx).
+ARG CUDA_ARCHS="8.0;8.6;8.9;9.0;12.0"
+ARG MAX_JOBS=8
+RUN apt-get update && apt-get install -y --no-install-recommends python3 python3-venv python3-dev git ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+WORKDIR /opt/kyojin
+RUN python3 -m venv .venv
+ENV PATH=/opt/kyojin/.venv/bin:$PATH CUDA_HOME=/usr/local/cuda
+RUN pip install --no-cache-dir "torch==${TORCH_VERSION}" --index-url "${TORCH_INDEX_URL}" \
+    && pip install --no-cache-dir numpy pillow jinja2 "tokenizers>=0.20,<1" pyyaml safetensors huggingface_hub cuda-python ninja setuptools
+COPY kyojin_core/__init__.py ./kyojin_core/__init__.py
+# Only what the extension build reads (not ext/mlx or the Python kernels): an edit there must not recompile the native extension.
+COPY kyojin_core/ext/__init__.py kyojin_core/ext/build.py kyojin_core/ext/jit.py kyojin_core/ext/objcache.py ./kyojin_core/ext/
+COPY kyojin_core/ext/csrc/ ./kyojin_core/ext/csrc/
+RUN python -m kyojin_core.ext.build --arch "${CUDA_ARCHS}" --jobs "${MAX_JOBS}" \
+    && rm -rf kyojin_core/ext/_build/tmp_*
+
+FROM ubuntu:24.04
+SHELL ["/bin/bash", "-c"]
+ENV DEBIAN_FRONTEND=noninteractive PYTHONUNBUFFERED=1
+# gcc + python3-dev stay: Triton compiles its small launcher with the host C compiler at first use.
+RUN apt-get update && apt-get install -y --no-install-recommends python3 python3-venv python3-dev gcc libc6-dev ca-certificates curl \
+    && rm -rf /var/lib/apt/lists/*
+WORKDIR /opt/kyojin
+# --- Layer A: the venv (torch + dependencies). Only the builder's version ARGs invalidate it. ---
+COPY --from=build /opt/kyojin/.venv ./.venv
+ENV PATH=/opt/kyojin/.venv/bin:$PATH
+# --- Layer B: the compiled extension. Only the extension sources invalidate it. ---
+COPY --from=build /opt/kyojin/kyojin_core/ext/_build/ ./kyojin_core/ext/_build/
+# --- Layer C: everything else. ---
+COPY . ./
+RUN pip install --no-deps --no-build-isolation -e . && python -c "import torch, kyojin_core.server"
+ENV HOME=/root
+EXPOSE 8080
+VOLUME ["/models"]
+HEALTHCHECK --start-period=900s --interval=30s --timeout=5s --retries=3 \
+    CMD curl -sf http://127.0.0.1:8080/health >/dev/null || exit 1
+STOPSIGNAL SIGTERM
+ENTRYPOINT ["python", "-m", "kyojin_core.server", "--model", "/models", "--device", "cuda", "--host", "0.0.0.0", "--port", "8080"]
+CMD []

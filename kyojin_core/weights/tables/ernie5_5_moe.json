@@ -1,0 +1,897 @@
+{
+ "family": "ernie5_5_moe",
+ "gguf_arch": [],
+ "_doc": "ERNIE-5.5 (model_type ernie5_5_moe): HF / EXL3 packs. Main layers model.layers.N -> layers.N (HCA or MLA by layer: one o_proj name, o_b after a grouped o_a, else o); DSpark draft stages model.mtp.N -> mtp.N and head model.mtp.* -> dspark.*. Derived: hc fn = mapping_proj^T, hc scale = [alpha_pre, alpha_post, alpha_res], router = [gate; gate_1], MLA k_b / v_b = FP8 kv_b_proj split by head, FP8 o_a / kv_a dequantised to bf16, MLA sinks (softmax_offset) in f32.",
+ "hf": [
+  [
+   "model.embed_tokens.weight",
+   "embed.weight"
+  ],
+  [
+   "lm_head.weight",
+   "head.weight"
+  ],
+  [
+   "model.norm.weight",
+   "final_norm.weight"
+  ],
+  [
+   "model.mhc_contract.hc_head_base",
+   "head_hc.base"
+  ],
+  [
+   "model.mhc_contract.hc_head_scale",
+   "head_hc.scale"
+  ],
+  [
+   "model.lm_head.multimax_ranges",
+   "multimax.ranges"
+  ],
+  [
+   "model.lm_head.multimax_ts",
+   "multimax.ts"
+  ],
+  [
+   "model.mtp.feature_projection.weight",
+   "dspark.main_proj.weight"
+  ],
+  [
+   "model.mtp.feature_norm.weight",
+   "dspark.main_norm.weight"
+  ],
+  [
+   "model.mtp.norm.weight",
+   "dspark.norm.weight"
+  ],
+  [
+   "model.mtp.mhc_contract.hc_head_base",
+   "dspark.head_hc.base"
+  ],
+  [
+   "model.mtp.mhc_contract.hc_head_scale",
+   "dspark.head_hc.scale"
+  ],
+  [
+   "model.mtp.markov_head.markov_w1.weight",
+   "dspark.markov_w1"
+  ],
+  [
+   "model.mtp.markov_head.markov_w2.weight",
+   "dspark.markov_w2"
+  ],
+  [
+   "model.mtp.confidence_head.projection.weight",
+   "dspark.conf.weight"
+  ],
+  [
+   "model.layers.{L}.input_layernorm.weight",
+   "layers.{L}.input_norm.weight"
+  ],
+  [
+   "model.layers.{L}.post_attention_layernorm.weight",
+   "layers.{L}.post_norm.weight"
+  ],
+  [
+   "model.layers.{L}.block_sparse_moe.e_score_correction_bias",
+   "layers.{L}.moe.bias"
+  ],
+  [
+   "model.layers.{L}.block_sparse_moe.gate.routed_scaling_factor_param",
+   "layers.{L}.moe.scale"
+  ],
+  [
+   "model.layers.{L}.block_sparse_moe.latent_norm.weight",
+   "layers.{L}.moe.latent_norm.weight"
+  ],
+  [
+   "model.layers.{L}.self_attn.q_layernorm.weight",
+   "layers.{L}.attn.q_a_norm.weight"
+  ],
+  [
+   "model.layers.{L}.self_attn.q_a_layernorm.weight",
+   "layers.{L}.attn.q_a_norm.weight"
+  ],
+  [
+   "model.layers.{L}.self_attn.kv_layernorm.weight",
+   "layers.{L}.attn.kv_norm.weight"
+  ],
+  [
+   "model.layers.{L}.self_attn.kv_a_layernorm.weight",
+   "layers.{L}.attn.kv_a_norm.weight"
+  ],
+  [
+   "model.layers.{L}.self_attn.vha_postmix_U",
+   "layers.{L}.attn.vha_U"
+  ],
+  [
+   "model.layers.{L}.self_attn.vha_postmix_V",
+   "layers.{L}.attn.vha_V"
+  ],
+  [
+   "model.layers.{L}.self_attn.core_attention.compressor.linear_wkv.weight",
+   "layers.{L}.attn.ckv"
+  ],
+  [
+   "model.layers.{L}.self_attn.core_attention.compressor.linear_wgate.weight",
+   "layers.{L}.attn.cgate"
+  ],
+  [
+   "model.layers.{L}.self_attn.core_attention.compressor.ape",
+   "layers.{L}.attn.cape"
+  ],
+  [
+   "model.layers.{L}.self_attn.core_attention.compressor.norm.weight",
+   "layers.{L}.attn.cnorm"
+  ],
+  [
+   "model.layers.{L}.self_attn.core_attention.attn_sink",
+   "layers.{L}.attn.sinks"
+  ],
+  [
+   "model.layers.{L}.self_attention_hyper_connection.bias",
+   "layers.{L}.hc.attn.base"
+  ],
+  [
+   "model.layers.{L}.mlp_hyper_connection.bias",
+   "layers.{L}.hc.ffn.base"
+  ],
+  [
+   "model.layers.{L}.self_attn.linear_q_down_proj.weight",
+   "layers.{L}.attn.q_a.weight"
+  ],
+  [
+   "model.layers.{L}.self_attn.q_a_proj.weight",
+   "layers.{L}.attn.q_a.weight"
+  ],
+  [
+   "model.layers.{L}.self_attn.linear_q_up_proj.weight",
+   "layers.{L}.attn.q_b.weight"
+  ],
+  [
+   "model.layers.{L}.self_attn.q_b_proj.weight",
+   "layers.{L}.attn.q_b.weight"
+  ],
+  [
+   "model.layers.{L}.self_attn.gate_proj.weight",
+   "layers.{L}.attn.gate.weight"
+  ],
+  [
+   "model.layers.{L}.self_attn.linear_kv_proj.weight",
+   "layers.{L}.attn.kv.weight"
+  ],
+  [
+   "model.layers.{L}.self_attn.o_proj.weight",
+   "layers.{L}.attn.o_b.weight",
+   {
+    "if": "model.layers.{L}.self_attn.linear_o_group_proj"
+   }
+  ],
+  [
+   "model.layers.{L}.self_attn.o_proj.weight",
+   "layers.{L}.attn.o.weight",
+   {
+    "unless": "model.layers.{L}.self_attn.linear_o_group_proj"
+   }
+  ],
+  [
+   "model.layers.{L}.self_attn.linear_o_group_proj",
+   "layers.{L}.attn.o_a.weight"
+  ],
+  [
+   "model.layers.{L}.mlp.gate_proj.weight",
+   "layers.{L}.mlp.gate.weight"
+  ],
+  [
+   "model.layers.{L}.mlp.up_proj.weight",
+   "layers.{L}.mlp.up.weight"
+  ],
+  [
+   "model.layers.{L}.mlp.down_proj.weight",
+   "layers.{L}.mlp.down.weight"
+  ],
+  [
+   "model.layers.{L}.block_sparse_moe.fc1_latent_proj.weight",
+   "layers.{L}.moe.fc1"
+  ],
+  [
+   "model.layers.{L}.block_sparse_moe.fc2_latent_proj.weight",
+   "layers.{L}.moe.fc2"
+  ],
+  [
+   "model.layers.{L}.block_sparse_moe.shared_experts.w1.weight",
+   "layers.{L}.moe.shared.gate"
+  ],
+  [
+   "model.layers.{L}.block_sparse_moe.shared_experts.w3.weight",
+   "layers.{L}.moe.shared.up"
+  ],
+  [
+   "model.layers.{L}.block_sparse_moe.shared_experts.w2.weight",
+   "layers.{L}.moe.shared.down"
+  ],
+  [
+   "model.layers.{L}.block_sparse_moe.experts.{E}.w1.weight",
+   "layers.{L}.moe.experts.{E}.gate.weight"
+  ],
+  [
+   "model.layers.{L}.block_sparse_moe.experts.{E}.w3.weight",
+   "layers.{L}.moe.experts.{E}.up.weight"
+  ],
+  [
+   "model.layers.{L}.block_sparse_moe.experts.{E}.w2.weight",
+   "layers.{L}.moe.experts.{E}.down.weight"
+  ],
+  [
+   "model.mtp.{L}.input_layernorm.weight",
+   "mtp.{L}.input_norm.weight"
+  ],
+  [
+   "model.mtp.{L}.post_attention_layernorm.weight",
+   "mtp.{L}.post_norm.weight"
+  ],
+  [
+   "model.mtp.{L}.block_sparse_moe.e_score_correction_bias",
+   "mtp.{L}.moe.bias"
+  ],
+  [
+   "model.mtp.{L}.block_sparse_moe.gate.routed_scaling_factor_param",
+   "mtp.{L}.moe.scale"
+  ],
+  [
+   "model.mtp.{L}.block_sparse_moe.latent_norm.weight",
+   "mtp.{L}.moe.latent_norm.weight"
+  ],
+  [
+   "model.mtp.{L}.self_attn.q_layernorm.weight",
+   "mtp.{L}.attn.q_a_norm.weight"
+  ],
+  [
+   "model.mtp.{L}.self_attn.q_a_layernorm.weight",
+   "mtp.{L}.attn.q_a_norm.weight"
+  ],
+  [
+   "model.mtp.{L}.self_attn.kv_layernorm.weight",
+   "mtp.{L}.attn.kv_norm.weight"
+  ],
+  [
+   "model.mtp.{L}.self_attn.kv_a_layernorm.weight",
+   "mtp.{L}.attn.kv_a_norm.weight"
+  ],
+  [
+   "model.mtp.{L}.self_attn.vha_postmix_U",
+   "mtp.{L}.attn.vha_U"
+  ],
+  [
+   "model.mtp.{L}.self_attn.vha_postmix_V",
+   "mtp.{L}.attn.vha_V"
+  ],
+  [
+   "model.mtp.{L}.self_attn.core_attention.compressor.linear_wkv.weight",
+   "mtp.{L}.attn.ckv"
+  ],
+  [
+   "model.mtp.{L}.self_attn.core_attention.compressor.linear_wgate.weight",
+   "mtp.{L}.attn.cgate"
+  ],
+  [
+   "model.mtp.{L}.self_attn.core_attention.compressor.ape",
+   "mtp.{L}.attn.cape"
+  ],
+  [
+   "model.mtp.{L}.self_attn.core_attention.compressor.norm.weight",
+   "mtp.{L}.attn.cnorm"
+  ],
+  [
+   "model.mtp.{L}.self_attn.core_attention.attn_sink",
+   "mtp.{L}.attn.sinks"
+  ],
+  [
+   "model.mtp.{L}.self_attention_hyper_connection.bias",
+   "mtp.{L}.hc.attn.base"
+  ],
+  [
+   "model.mtp.{L}.mlp_hyper_connection.bias",
+   "mtp.{L}.hc.ffn.base"
+  ],
+  [
+   "model.mtp.{L}.self_attn.linear_q_down_proj.weight",
+   "mtp.{L}.attn.q_a.weight"
+  ],
+  [
+   "model.mtp.{L}.self_attn.q_a_proj.weight",
+   "mtp.{L}.attn.q_a.weight"
+  ],
+  [
+   "model.mtp.{L}.self_attn.linear_q_up_proj.weight",
+   "mtp.{L}.attn.q_b.weight"
+  ],
+  [
+   "model.mtp.{L}.self_attn.q_b_proj.weight",
+   "mtp.{L}.attn.q_b.weight"
+  ],
+  [
+   "model.mtp.{L}.self_attn.gate_proj.weight",
+   "mtp.{L}.attn.gate.weight"
+  ],
+  [
+   "model.mtp.{L}.self_attn.linear_kv_proj.weight",
+   "mtp.{L}.attn.kv.weight"
+  ],
+  [
+   "model.mtp.{L}.self_attn.o_proj.weight",
+   "mtp.{L}.attn.o_b.weight",
+   {
+    "if": "model.mtp.{L}.self_attn.linear_o_group_proj"
+   }
+  ],
+  [
+   "model.mtp.{L}.self_attn.o_proj.weight",
+   "mtp.{L}.attn.o.weight",
+   {
+    "unless": "model.mtp.{L}.self_attn.linear_o_group_proj"
+   }
+  ],
+  [
+   "model.mtp.{L}.self_attn.linear_o_group_proj",
+   "mtp.{L}.attn.o_a.weight"
+  ],
+  [
+   "model.mtp.{L}.mlp.gate_proj.weight",
+   "mtp.{L}.mlp.gate.weight"
+  ],
+  [
+   "model.mtp.{L}.mlp.up_proj.weight",
+   "mtp.{L}.mlp.up.weight"
+  ],
+  [
+   "model.mtp.{L}.mlp.down_proj.weight",
+   "mtp.{L}.mlp.down.weight"
+  ],
+  [
+   "model.mtp.{L}.block_sparse_moe.fc1_latent_proj.weight",
+   "mtp.{L}.moe.fc1"
+  ],
+  [
+   "model.mtp.{L}.block_sparse_moe.fc2_latent_proj.weight",
+   "mtp.{L}.moe.fc2"
+  ],
+  [
+   "model.mtp.{L}.block_sparse_moe.shared_experts.w1.weight",
+   "mtp.{L}.moe.shared.gate"
+  ],
+  [
+   "model.mtp.{L}.block_sparse_moe.shared_experts.w3.weight",
+   "mtp.{L}.moe.shared.up"
+  ],
+  [
+   "model.mtp.{L}.block_sparse_moe.shared_experts.w2.weight",
+   "mtp.{L}.moe.shared.down"
+  ],
+  [
+   "model.mtp.{L}.block_sparse_moe.experts.{E}.w1.weight",
+   "mtp.{L}.moe.experts.{E}.gate.weight"
+  ],
+  [
+   "model.mtp.{L}.block_sparse_moe.experts.{E}.w3.weight",
+   "mtp.{L}.moe.experts.{E}.up.weight"
+  ],
+  [
+   "model.mtp.{L}.block_sparse_moe.experts.{E}.w2.weight",
+   "mtp.{L}.moe.experts.{E}.down.weight"
+  ]
+ ],
+ "derive": [
+  {
+   "name": "head_hc.fn",
+   "from": [
+    "model.mhc_contract.hc_head_fn"
+   ],
+   "ops": [
+    [
+     "transpose"
+    ]
+   ],
+   "dtype": "f32"
+  },
+  {
+   "name": "dspark.head_hc.fn",
+   "from": [
+    "model.mtp.mhc_contract.hc_head_fn"
+   ],
+   "ops": [
+    [
+     "transpose"
+    ]
+   ],
+   "dtype": "f32"
+  },
+  {
+   "name": "layers.{L}.hc.attn.fn",
+   "from": [
+    "model.layers.{L}.self_attention_hyper_connection.mapping_proj.weight"
+   ],
+   "ops": [
+    [
+     "transpose"
+    ]
+   ],
+   "dtype": "f32"
+  },
+  {
+   "name": "layers.{L}.hc.attn.scale",
+   "from": [
+    "model.layers.{L}.self_attention_hyper_connection.alpha_pre",
+    "model.layers.{L}.self_attention_hyper_connection.alpha_post",
+    "model.layers.{L}.self_attention_hyper_connection.alpha_res"
+   ],
+   "ops": [
+    [
+     "stack"
+    ]
+   ],
+   "dtype": "f32"
+  },
+  {
+   "name": "layers.{L}.hc.ffn.fn",
+   "from": [
+    "model.layers.{L}.mlp_hyper_connection.mapping_proj.weight"
+   ],
+   "ops": [
+    [
+     "transpose"
+    ]
+   ],
+   "dtype": "f32"
+  },
+  {
+   "name": "layers.{L}.hc.ffn.scale",
+   "from": [
+    "model.layers.{L}.mlp_hyper_connection.alpha_pre",
+    "model.layers.{L}.mlp_hyper_connection.alpha_post",
+    "model.layers.{L}.mlp_hyper_connection.alpha_res"
+   ],
+   "ops": [
+    [
+     "stack"
+    ]
+   ],
+   "dtype": "f32"
+  },
+  {
+   "name": "layers.{L}.moe.router",
+   "from": [
+    "model.layers.{L}.block_sparse_moe.gate.weight",
+    "model.layers.{L}.block_sparse_moe.gate.weight_1"
+   ],
+   "ops": [
+    [
+     "concat",
+     0
+    ]
+   ],
+   "dtype": "bf16"
+  },
+  {
+   "name": "layers.{L}.attn.sinks",
+   "from": [
+    "model.layers.{L}.self_attn.core_attention.softmax_offset"
+   ],
+   "ops": [],
+   "dtype": "f32"
+  },
+  {
+   "name": "layers.{L}.attn.o_a.weight",
+   "from": [
+    "model.layers.{L}.self_attn.linear_o_group_proj",
+    "model.layers.{L}.self_attn.linear_o_group_proj_scale_inv"
+   ],
+   "ops": [
+    [
+     "fp8_block"
+    ]
+   ],
+   "dtype": "bf16",
+   "optional_sources": true
+  },
+  {
+   "name": "layers.{L}.attn.kv_a.weight",
+   "from": [
+    "model.layers.{L}.self_attn.kv_a_proj_with_mqa.weight",
+    "model.layers.{L}.self_attn.kv_a_proj_with_mqa.weight_scale_inv"
+   ],
+   "ops": [
+    [
+     "fp8_block"
+    ]
+   ],
+   "dtype": "bf16"
+  },
+  {
+   "name": "layers.{L}.attn.k_b",
+   "from": [
+    "model.layers.{L}.self_attn.kv_b_proj.weight",
+    "model.layers.{L}.self_attn.kv_b_proj.weight_scale_inv"
+   ],
+   "dtype": "bf16",
+   "ops": [
+    [
+     "fp8_block"
+    ],
+    [
+     "split_heads",
+     "hybrid_mla_num_attention_heads"
+    ],
+    [
+     "slice",
+     1,
+     0,
+     "hybrid_mla_qk_nope_head_dim"
+    ],
+    [
+     "permute",
+     0,
+     2,
+     1
+    ]
+   ]
+  },
+  {
+   "name": "layers.{L}.attn.v_b",
+   "from": [
+    "model.layers.{L}.self_attn.kv_b_proj.weight",
+    "model.layers.{L}.self_attn.kv_b_proj.weight_scale_inv"
+   ],
+   "dtype": "bf16",
+   "ops": [
+    [
+     "fp8_block"
+    ],
+    [
+     "split_heads",
+     "hybrid_mla_num_attention_heads"
+    ],
+    [
+     "slice",
+     1,
+     "hybrid_mla_qk_nope_head_dim",
+     "hybrid_mla_qk_nope_head_dim+hybrid_mla_v_head_dim"
+    ]
+   ]
+  },
+  {
+   "name": "mtp.{L}.hc.attn.fn",
+   "from": [
+    "model.mtp.{L}.self_attention_hyper_connection.mapping_proj.weight"
+   ],
+   "ops": [
+    [
+     "transpose"
+    ]
+   ],
+   "dtype": "f32"
+  },
+  {
+   "name": "mtp.{L}.hc.attn.scale",
+   "from": [
+    "model.mtp.{L}.self_attention_hyper_connection.alpha_pre",
+    "model.mtp.{L}.self_attention_hyper_connection.alpha_post",
+    "model.mtp.{L}.self_attention_hyper_connection.alpha_res"
+   ],
+   "ops": [
+    [
+     "stack"
+    ]
+   ],
+   "dtype": "f32"
+  },
+  {
+   "name": "mtp.{L}.hc.ffn.fn",
+   "from": [
+    "model.mtp.{L}.mlp_hyper_connection.mapping_proj.weight"
+   ],
+   "ops": [
+    [
+     "transpose"
+    ]
+   ],
+   "dtype": "f32"
+  },
+  {
+   "name": "mtp.{L}.hc.ffn.scale",
+   "from": [
+    "model.mtp.{L}.mlp_hyper_connection.alpha_pre",
+    "model.mtp.{L}.mlp_hyper_connection.alpha_post",
+    "model.mtp.{L}.mlp_hyper_connection.alpha_res"
+   ],
+   "ops": [
+    [
+     "stack"
+    ]
+   ],
+   "dtype": "f32"
+  },
+  {
+   "name": "mtp.{L}.moe.router",
+   "from": [
+    "model.mtp.{L}.block_sparse_moe.gate.weight",
+    "model.mtp.{L}.block_sparse_moe.gate.weight_1"
+   ],
+   "ops": [
+    [
+     "concat",
+     0
+    ]
+   ],
+   "dtype": "bf16"
+  },
+  {
+   "name": "mtp.{L}.attn.sinks",
+   "from": [
+    "model.mtp.{L}.self_attn.core_attention.softmax_offset"
+   ],
+   "ops": [],
+   "dtype": "f32"
+  },
+  {
+   "name": "mtp.{L}.attn.o_a.weight",
+   "from": [
+    "model.mtp.{L}.self_attn.linear_o_group_proj",
+    "model.mtp.{L}.self_attn.linear_o_group_proj_scale_inv"
+   ],
+   "ops": [
+    [
+     "fp8_block"
+    ]
+   ],
+   "dtype": "bf16",
+   "optional_sources": true
+  },
+  {
+   "name": "mtp.{L}.attn.kv_a.weight",
+   "from": [
+    "model.mtp.{L}.self_attn.kv_a_proj_with_mqa.weight",
+    "model.mtp.{L}.self_attn.kv_a_proj_with_mqa.weight_scale_inv"
+   ],
+   "ops": [
+    [
+     "fp8_block"
+    ]
+   ],
+   "dtype": "bf16"
+  },
+  {
+   "name": "mtp.{L}.attn.k_b",
+   "from": [
+    "model.mtp.{L}.self_attn.kv_b_proj.weight",
+    "model.mtp.{L}.self_attn.kv_b_proj.weight_scale_inv"
+   ],
+   "dtype": "bf16",
+   "ops": [
+    [
+     "fp8_block"
+    ],
+    [
+     "split_heads",
+     "hybrid_mla_num_attention_heads"
+    ],
+    [
+     "slice",
+     1,
+     0,
+     "hybrid_mla_qk_nope_head_dim"
+    ],
+    [
+     "permute",
+     0,
+     2,
+     1
+    ]
+   ]
+  },
+  {
+   "name": "mtp.{L}.attn.v_b",
+   "from": [
+    "model.mtp.{L}.self_attn.kv_b_proj.weight",
+    "model.mtp.{L}.self_attn.kv_b_proj.weight_scale_inv"
+   ],
+   "dtype": "bf16",
+   "ops": [
+    [
+     "fp8_block"
+    ],
+    [
+     "split_heads",
+     "hybrid_mla_num_attention_heads"
+    ],
+    [
+     "slice",
+     1,
+     "hybrid_mla_qk_nope_head_dim",
+     "hybrid_mla_qk_nope_head_dim+hybrid_mla_v_head_dim"
+    ]
+   ]
+  }
+ ],
+ "config": {
+  "builder": "hc_hybrid",
+  "mapped": {
+   "vocab_size": "vocab",
+   "hidden_size": "hidden",
+   "num_hidden_layers": "n_layer",
+   "first_k_dense_replace": "n_dense",
+   "intermediate_size": "dense_ff",
+   "activation_situ_beta": "situ_beta",
+   "activation_situ_linear_beta": "situ_linear_beta",
+   "rms_norm_eps": "eps",
+   "max_position_embeddings": "max_pos",
+   "num_attention_heads": "n_head",
+   "head_dim": "head_dim",
+   "qk_rope_head_dim": "rope_dim",
+   "q_lora_rank": "q_lora",
+   "kv_lora_rank": "kv_dim",
+   "o_groups": "o_groups",
+   "o_lora_rank": "o_lora",
+   "hybrid_mla_num_attention_heads": "mla_n_head",
+   "hybrid_mla_qk_nope_head_dim": "mla_nope",
+   "hybrid_mla_qk_rope_head_dim": "mla_rope",
+   "hybrid_mla_v_head_dim": "mla_v",
+   "hybrid_mla_kv_lora_rank": "mla_kv_lora",
+   "hybrid_mla_q_lora_rank": "mla_q_lora",
+   "index_topk": "index_topk",
+   "index_head_dim": "index_head_dim",
+   "index_n_heads": "index_n_heads",
+   "compress_ratios": "compress_ratios",
+   "compress_rope_theta": "hca_rope_theta",
+   "rope_theta": "mla_rope_theta",
+   "rope_scaling": "hca_yarn",
+   "sliding_window": "window",
+   "hc_mult": "hc",
+   "hc_sinkhorn_iters": "hc_iters",
+   "hc_eps": "hc_eps",
+   "n_routed_experts": "n_expert",
+   "n_shared_experts": "n_shared",
+   "num_experts_per_tok": "top_k",
+   "moe_intermediate_size": "moe_ff",
+   "moe_latent_size": "latent",
+   "eos_token_id": "eos_id",
+   "bos_token_id": "bos_id",
+   "pad_token_id": "pad_id",
+   "dspark_block_size": "dspark_block",
+   "dspark_markov_rank": "dspark_markov_rank",
+   "dspark_noise_token_id": "dspark_noise_id",
+   "dspark_target_layer_ids": "dspark_layers",
+   "quantization_config": "quant"
+  },
+  "assert": {
+   "architectures": [
+    "Ernie5_5_MoeForCausalLM"
+   ],
+   "model_type": "ernie5_5_moe",
+   "hidden_act": "situ",
+   "gated_linear_unit": true,
+   "moe_layer_freq": 1,
+   "tie_word_embeddings": false,
+   "use_bias": false,
+   "attention_bias": false,
+   "num_key_value_heads": 1,
+   "v_head_dim": 512,
+   "qk_nope_head_dim": 448,
+   "qk_pos_emb_head_dim": 64,
+   "use_qk_norm": true,
+   "qk_norm_type": "per_head",
+   "use_gated_attn": true,
+   "gated_attn_act": "sigmoid",
+   "gated_attn_use_q_lora": true,
+   "use_vha_attention": true,
+   "add_full_attention_sink_bias": true,
+   "csa_dense_mode": true,
+   "experimental_attention_variant": "dsv4_hybrid",
+   "hybrid_mla_attention": "mqa_dsa",
+   "hybrid_mla_num_key_value_heads": 64,
+   "use_mla": false,
+   "mqa_split_kv_b_proj": true,
+   "use_fast_hadamard": true,
+   "rope_interleave": true,
+   "rope_type": "rope",
+   "rotary_percent": 1.0,
+   "rotary_base": 8000000,
+   "hca_rope_type": "yarn",
+   "enable_hyper_connections": true,
+   "latent_moe_use_norm": true,
+   "moe_split_feature_routing": true,
+   "scoring_func": "sigmoid",
+   "topk_method": "noaux_tc",
+   "norm_topk_prob": true,
+   "n_group": 1,
+   "topk_group": 1,
+   "routed_scaling_factor_learnable": true,
+   "moe_shared_expert_gate": false,
+   "multimax": "lm_head",
+   "num_nextn_predict_layers": 0,
+   "mtp_shared_last_layer": true,
+   "use_dense_mtp": false,
+   "kv_lora_rank": 512
+  },
+  "noop": {
+   "torch_dtype": "HF boilerplate: weights are read from the safetensors dtypes",
+   "transformers_version": "HF boilerplate",
+   "use_cache": "HF generation flag; the core owns its KV state",
+   "moe_group_experts": "training-side expert grouping (false in this checkpoint); dispatch is the core's",
+   "moe_token_dispatcher_type": "training-side dispatcher name (deepep); the core dispatches by its own backend",
+   "routed_scaling_factor": "SGLang never reads it (config class + ernie55.py): the scale is the per-expert tensor gate.routed_scaling_factor_param"
+  },
+  "blocked": {
+   "use_attn_merger": {
+    "why": "UNRESOLVED: no SGLang file (ernie55*.py, deepseek_v2/v4.py, configs/ernie55.py, dsa_backend.py) reads it, no checkpoint tensor matches 'merger', other loaders only parse it. Accepted only as true and reported; a wrong guess here would silently change attention.",
+    "only": true
+   }
+  },
+  "checks": {
+   "num_hidden_layers": {
+    "eq": 43
+   },
+   "hidden_size": {
+    "eq": 4096
+   },
+   "hc_mult": {
+    "eq": 4
+   },
+   "qk_rope_head_dim": {
+    "eq": 64
+   },
+   "head_dim": {
+    "eq": 512
+   },
+   "o_groups": {
+    "eq": 8
+   },
+   "n_routed_experts": {
+    "pow2": true,
+    "why": "multi_router_topk needs a power-of-two E"
+   },
+   "hc_sinkhorn_iters": {
+    "min": 1
+   }
+  },
+  "layer_kinds": {
+   "key": "compress_ratios",
+   "length": "num_hidden_layers",
+   "kinds": {
+    "128": "hca",
+    "-2": "mla_dsa"
+   },
+   "all_present": true
+  },
+  "quant": {
+   "default": {
+    "quant_method": "fp8",
+    "fmt": "e4m3",
+    "activation_scheme": "dynamic",
+    "weight_block_size": [
+     128,
+     128
+    ],
+    "scale_fmt": "ue8m0",
+    "expert_dtype": "mxfp4"
+   },
+   "default_doc": "fp8-block128/ue8m0 + mxfp4 experts",
+   "alt": {
+    "exl3": {
+     "codebook": [
+      "mul1",
+      "mcg"
+     ],
+     "codebook_default": "mul1"
+    }
+   }
+  },
+  "const": {
+   "hc_post_mult": 2.0,
+   "eps_mode": "outside_sqrt",
+   "n_routers": 2,
+   "round_sigmoid": true,
+   "multimax_fp32": true
+  },
+  "_doc": "Strict config schema (graph/config_strict.py): every config.json key is in exactly one of mapped / assert / noop / blocked; anything else is a hard error. Field table follows the SGLang ernie55.py / configs/ernie55.py config of 24/11. const: hc_post_mult is hard-coded in SGLang's config class (C:132), not in the checkpoint; eps_mode outside_sqrt = mHC / hc head 1 / (sqrt(mean) + eps) (E:250, E:720); n_routers = 2 (moe_split_feature_routing: router = [gate; gate_1]); round_sigmoid = the output gate rounds its sigmoid to the stream dtype; multimax_fp32 = vLLM head_dtype float32. kv_lora_rank is both asserted (== 512) and mapped (kv_dim)."
+ }
+}

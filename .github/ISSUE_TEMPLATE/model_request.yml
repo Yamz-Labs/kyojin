@@ -6,23 +6,29 @@ body:
     id: model
     attributes:
       label: Model
-      description: Link to the model page.
+      description: Link to the model page, and the weight format you want to run.
+    validations:
+      required: true
+  - type: textarea
+    id: check
+    attributes:
+      label: Output of kyojin check
+      description: "`kyojin check REPO_OR_FOLDER` reads the file headers and says whether the model loads and what is missing."
+      render: text
     validations:
       required: true
   - type: input
-    id: size
+    id: machine
     attributes:
-      label: Architecture and size
-      description: Architecture family, parameter count, expected size on disk after quantisation.
+      label: Machine
+      description: Chip or GPU and memory size you want to run it on.
     validations:
       required: true
   - type: textarea
     id: why
     attributes:
       label: Why this model
-      description: What you want to run and what you tried (for example, whether upstream ExLlamaV3 already supports it).
-    validations:
-      required: true
+      description: What you want to do with it and what you tried.
   - type: input
     id: licence
     attributes:

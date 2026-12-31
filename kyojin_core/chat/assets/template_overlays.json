@@ -1,0 +1,4 @@
+{
+ "_doc": "pack chat template (sha256 of its text) -> the engine's extended copy of that exact template (file in this directory). Chosen by template content, never by model name: any pack that carries the same template text gets the same rendering. --chat-template still wins.",
+ "c3cf9e34abf4f9e36c2d72165aa9c132d3e2a725b6c2586aaa3a8af9d7a81041": "qwen38-template-effort.jinja"
+}

@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Kyojin V2 on a Mac as a launchd agent. Copy to ~/Library/LaunchAgents/, edit the paths, then load it with launchctl
+     (bootstrap gui/UID, see man launchctl).
+     The disk KV tier is on by default on MLX (~/Library/Caches/kyojin/kvdisk; the KYOJIN_KV_DISK variable or the kv-disk flag moves it).
+     On stop the server drains the replies in flight (10 s), then writes every queued checkpoint (900 s at most):
+     ExitTimeOut 120 gives it the time (launchd's default, 20 s, would SIGKILL it mid-write). -->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.yamzlabs.kyojin</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/local/kyojin/.venv/bin/python</string>
+    <string>-m</string><string>kyojin_core.server</string>
+    <string>--model</string><string>/usr/local/kyojin/models/pack</string>
+    <string>--device</string><string>mlx</string>
+    <string>-c</string><string>32768</string>
+    <string>--port</string><string>8080</string>
+  </array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
+  <key>ExitTimeOut</key><integer>120</integer>
+  <key>StandardOutPath</key><string>/usr/local/kyojin/kyojin.log</string>
+  <key>StandardErrorPath</key><string>/usr/local/kyojin/kyojin.log</string>
+</dict>
+</plist>

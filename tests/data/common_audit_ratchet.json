@@ -1,0 +1,34 @@
+{
+ "common:add": {
+  "model_branch": 0,
+  "model_files": 0
+ },
+ "common:graph": {
+  "model_branch": 0,
+  "model_files": 0
+ },
+ "common:server": {
+  "model_branch": 0,
+  "model_files": 0
+ },
+ "common:spec": {
+  "model_branch": 0,
+  "model_files": 0
+ },
+ "common:vision": {
+  "model_branch": 0,
+  "model_files": 0
+ },
+ "common:weights": {
+  "model_branch": 0,
+  "model_files": 0
+ },
+ "kernel:backends": {
+  "model_branch": 0,
+  "model_files": 0
+ },
+ "kernel:ext": {
+  "model_branch": 0,
+  "model_files": 0
+ }
+}

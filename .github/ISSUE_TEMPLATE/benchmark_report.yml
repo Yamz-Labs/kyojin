@@ -1,34 +1,42 @@
 name: Benchmark report
-description: Share the numbers from `tools/bench.sh` on your machine
+description: Share the speed of Kyojin on your machine
 labels: ["benchmark"]
 body:
   - type: markdown
     attributes:
       value: |
-        Start the server from the README quickstart, then run `tools/bench.sh` and paste its output below. Thank you for sharing.
+        Start a server with `kyojin launch`, then from a clone of the repository run
+        `bash benchmarks/repro.sh --base http://localhost:8080/v1 --reps 3 --max-tokens 512` with nothing else using the GPU.
   - type: textarea
     id: result
     attributes:
-      label: Output of tools/bench.sh
-      description: Paste the whole markdown block.
+      label: Output of benchmarks/repro.sh
+      description: Paste the whole Markdown block.
     validations:
       required: true
   - type: input
-    id: hardware
+    id: machine
     attributes:
       label: Machine
-      description: Product name, RAM size and speed, power limit in watts if you know it (it changes the figures a lot between machines), cooling or power mode if you changed it.
+      description: Chip or GPU, memory size, and the power limit if you know it.
+    validations:
+      required: true
+  - type: input
+    id: engine
+    attributes:
+      label: Engine line
+      description: The `engine=kyojin_core ...` line the server prints when it starts.
     validations:
       required: true
   - type: input
     id: command
     attributes:
       label: Server command
-      description: The command that started the server, with flags and environment variables.
+      description: The command that started the server, with flags and `KYOJIN_` variables, and the model.
     validations:
       required: true
   - type: textarea
     id: notes
     attributes:
       label: Notes
-      description: Anything unusual (other load on the machine, changed kernel parameters, first launch or warm cache).
+      description: Anything unusual (other load on the machine, changed kernel parameters).

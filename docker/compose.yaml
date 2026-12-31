@@ -1,0 +1,29 @@
+# Kyojin V2 with docker compose (or podman compose). Pick one service: `docker compose -f docker/compose.yaml up -d rocm` (or cuda).
+# MODELS = the pack directory (or a .gguf's directory), KV = where the disk KV tier keeps its prefix checkpoints (they survive a restart).
+# stop_grace_period: on stop the server drains the replies in flight (10 s), then writes every queued disk checkpoint
+# (bounded to 900 s). Compose's default (10 s) would kill it mid-write and lose them: keep >= 120s whenever --kv-disk is on.
+services:
+  rocm:
+    build: {context: .., dockerfile: docker/Dockerfile}
+    image: kyojin:rocm
+    devices: [/dev/kfd, /dev/dri]
+    group_add: [video]
+    volumes: ["${MODELS:-./pack}:/models:ro", "${KV:-./kv}:/kv"]
+    ports: ["127.0.0.1:8080:8080"]
+    command: ["-c", "65536", "--kv-disk", "/kv"]
+    stop_signal: SIGTERM
+    stop_grace_period: 120s
+    restart: unless-stopped
+  cuda:
+    build: {context: .., dockerfile: docker/Dockerfile.cuda}
+    image: kyojin:cuda
+    deploy:
+      resources:
+        reservations:
+          devices: [{driver: nvidia, count: all, capabilities: [gpu]}]
+    volumes: ["${MODELS:-./pack}:/models:ro", "${KV:-./kv}:/kv"]
+    ports: ["127.0.0.1:8080:8080"]
+    command: ["-c", "32768", "--kv-disk", "/kv"]
+    stop_signal: SIGTERM
+    stop_grace_period: 120s
+    restart: unless-stopped

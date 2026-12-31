@@ -1,0 +1,41 @@
+{
+  "_comment": "Ordered rules: the first regex (re.search, case-insensitive) that matches a kernel name decides its op class. Extend by adding rules; keep specific patterns before generic ones. Never key on model names. Owners are not stored here (public repo): pass --owners FILE, a JSON {class: owner}.",
+  "rules": [
+    {
+      "pattern": "topk|top_k|router|gating|moe_align|expert_count|sort_by_expert",
+      "class": "moe_router"
+    },
+    {
+      "pattern": "moe|expert|index_add|scatter|grouped_gemm|group_gemm|gather_rows",
+      "class": "moe_experts"
+    },
+    {
+      "pattern": "mhc|hyper_?conn|sinkhorn",
+      "class": "mhc"
+    },
+    {
+      "pattern": "lm_head|logits|sampl|argmax|multinomial",
+      "class": "lm_head"
+    },
+    {
+      "pattern": "attn|attention|flash|(?<![a-z])mla(?![a-z])|swa|sdpa|paged|kv_cache|softmax",
+      "class": "attention"
+    },
+    {
+      "pattern": "rope|rotary",
+      "class": "rope"
+    },
+    {
+      "pattern": "rms|norm",
+      "class": "norm"
+    },
+    {
+      "pattern": "hgemm|exl3|trellis|qmv|qmm|gemv|gemm|cublas|cutlass|hipblaslt|rocblas|(?<![a-z])cijk_|nvjet|sgemm|wgmma|matmul|(?<![a-z])mm(?![a-z])",
+      "class": "dense_linear"
+    },
+    {
+      "pattern": "memcpy|memset|(?<![a-z])cat(?![a-z])|copy|cast|elementwise|index_select|(?<![a-z])fill|transpose|contiguous|reshape|permute|(?<![a-z])(add|mul)(?![a-z])|silu|gelu|sigmoid|clamp|where|embedding",
+      "class": "glue"
+    }
+  ]
+}

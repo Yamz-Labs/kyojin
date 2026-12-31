@@ -1,0 +1,2180 @@
+{
+ "engine": "mlx",
+ "reps": 4,
+ "scenarios": {
+  "cancel": {
+   "values": {
+    "cancel/after/cached": 20,
+    "cancel/after/rank": 1,
+    "cancel/after/reason": "length",
+    "cancel/after/tokens": [
+     5,
+     48,
+     37,
+     73,
+     76,
+     12
+    ],
+    "cancel/cancelled/cached": 0,
+    "cancel/cancelled/rank": 0,
+    "cancel/cancelled/reason": "cancelled",
+    "cancel/cancelled/tokens": [
+     75,
+     91,
+     12
+    ],
+    "cancel/extra.cancelled_early": true,
+    "cancel/ticks": [
+     [
+      "run",
+      16
+     ],
+     [
+      "run",
+      20
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      5
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ]
+    ],
+    "cancel/ticks.kinds": [
+     "run"
+    ],
+    "cancel/ticks.max_dec": 0,
+    "cancel/ticks.max_rows": 20,
+    "cancel/ticks.n": 11,
+    "cancel/ticks.rows": 49
+   },
+   "volatile": []
+  },
+  "conc4": {
+   "values": {
+    "conc4/extra.cached_sorted.u0": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "conc4/ticks": [
+     [
+      "run",
+      16
+     ],
+     [
+      "run",
+      4
+     ],
+     [
+      "pf",
+      [
+       4,
+       8,
+       12
+      ]
+     ],
+     [
+      "dec",
+      4
+     ],
+     [
+      "dec",
+      4
+     ],
+     [
+      "dec",
+      4
+     ],
+     [
+      "dec",
+      4
+     ],
+     [
+      "dec",
+      4
+     ],
+     [
+      "dec",
+      4
+     ],
+     [
+      "dec",
+      4
+     ],
+     [
+      "dec",
+      4
+     ],
+     [
+      "dec",
+      4
+     ],
+     [
+      "dec",
+      3
+     ],
+     [
+      "dec",
+      3
+     ],
+     [
+      "dec",
+      3
+     ],
+     [
+      "dec",
+      2
+     ],
+     [
+      "dec",
+      2
+     ],
+     [
+      "dec",
+      2
+     ],
+     [
+      "dec",
+      1
+     ],
+     [
+      "dec",
+      1
+     ],
+     [
+      "dec",
+      1
+     ]
+    ],
+    "conc4/ticks.kinds": [
+     "dec",
+     "pf",
+     "run"
+    ],
+    "conc4/ticks.max_dec": 4,
+    "conc4/ticks.max_rows": 24,
+    "conc4/ticks.n": 21,
+    "conc4/ticks.rows": 98,
+    "conc4/u0/rank": 0,
+    "conc4/u0/reason": "length",
+    "conc4/u0/tokens": [
+     18,
+     83,
+     88,
+     17,
+     49,
+     80,
+     50,
+     21,
+     60,
+     48
+    ],
+    "conc4/u1/rank": 1,
+    "conc4/u1/reason": "length",
+    "conc4/u1/tokens": [
+     19,
+     62,
+     47,
+     55,
+     58,
+     76,
+     30,
+     58,
+     86,
+     13,
+     48,
+     39,
+     10
+    ],
+    "conc4/u2/rank": 2,
+    "conc4/u2/reason": "length",
+    "conc4/u2/tokens": [
+     4,
+     63,
+     27,
+     94,
+     52,
+     87,
+     79,
+     24,
+     94,
+     64,
+     51,
+     5,
+     27,
+     25,
+     14,
+     27
+    ],
+    "conc4/u3/rank": 3,
+    "conc4/u3/reason": "length",
+    "conc4/u3/tokens": [
+     40,
+     35,
+     56,
+     9,
+     93,
+     21,
+     47,
+     64,
+     49,
+     30,
+     89,
+     54,
+     62,
+     43,
+     61,
+     25,
+     84,
+     26,
+     88
+    ]
+   },
+   "volatile": []
+  },
+  "conc8": {
+   "values": {
+    "conc8/extra.cached_sorted.u0": [
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0
+    ],
+    "conc8/ticks": [
+     [
+      "run",
+      16
+     ],
+     [
+      "run",
+      4
+     ],
+     [
+      "pf",
+      [
+       4,
+       4,
+       8,
+       8,
+       8,
+       12,
+       12
+      ]
+     ],
+     [
+      "dec",
+      8
+     ],
+     [
+      "dec",
+      8
+     ],
+     [
+      "dec",
+      8
+     ],
+     [
+      "dec",
+      8
+     ],
+     [
+      "dec",
+      8
+     ],
+     [
+      "dec",
+      8
+     ],
+     [
+      "dec",
+      8
+     ],
+     [
+      "dec",
+      8
+     ],
+     [
+      "dec",
+      8
+     ],
+     [
+      "dec",
+      7
+     ],
+     [
+      "dec",
+      7
+     ],
+     [
+      "dec",
+      7
+     ],
+     [
+      "dec",
+      6
+     ],
+     [
+      "dec",
+      6
+     ],
+     [
+      "dec",
+      6
+     ],
+     [
+      "dec",
+      5
+     ],
+     [
+      "dec",
+      5
+     ],
+     [
+      "dec",
+      5
+     ],
+     [
+      "dec",
+      4
+     ],
+     [
+      "dec",
+      4
+     ],
+     [
+      "dec",
+      4
+     ],
+     [
+      "dec",
+      3
+     ],
+     [
+      "dec",
+      3
+     ],
+     [
+      "dec",
+      3
+     ],
+     [
+      "dec",
+      2
+     ],
+     [
+      "dec",
+      2
+     ],
+     [
+      "dec",
+      2
+     ],
+     [
+      "dec",
+      1
+     ],
+     [
+      "dec",
+      1
+     ],
+     [
+      "dec",
+      1
+     ]
+    ],
+    "conc8/ticks.kinds": [
+     "dec",
+     "pf",
+     "run"
+    ],
+    "conc8/ticks.max_dec": 8,
+    "conc8/ticks.max_rows": 56,
+    "conc8/ticks.n": 33,
+    "conc8/ticks.rows": 232,
+    "conc8/u0/rank": 0,
+    "conc8/u0/reason": "length",
+    "conc8/u0/tokens": [
+     18,
+     83,
+     88,
+     17,
+     49,
+     80,
+     50,
+     21,
+     60,
+     48
+    ],
+    "conc8/u1/rank": 1,
+    "conc8/u1/reason": "length",
+    "conc8/u1/tokens": [
+     19,
+     62,
+     47,
+     55,
+     58,
+     76,
+     30,
+     58,
+     86,
+     13,
+     48,
+     39,
+     10
+    ],
+    "conc8/u2/rank": 2,
+    "conc8/u2/reason": "length",
+    "conc8/u2/tokens": [
+     4,
+     63,
+     27,
+     94,
+     52,
+     87,
+     79,
+     24,
+     94,
+     64,
+     51,
+     5,
+     27,
+     25,
+     14,
+     27
+    ],
+    "conc8/u3/rank": 3,
+    "conc8/u3/reason": "length",
+    "conc8/u3/tokens": [
+     40,
+     35,
+     56,
+     9,
+     93,
+     21,
+     47,
+     64,
+     49,
+     30,
+     89,
+     54,
+     62,
+     43,
+     61,
+     25,
+     84,
+     26,
+     88
+    ],
+    "conc8/u4/rank": 4,
+    "conc8/u4/reason": "length",
+    "conc8/u4/tokens": [
+     49,
+     95,
+     14,
+     32,
+     67,
+     5,
+     28,
+     60,
+     48,
+     67,
+     7,
+     80,
+     66,
+     37,
+     89,
+     52,
+     57,
+     51,
+     32,
+     19,
+     77,
+     11
+    ],
+    "conc8/u5/rank": 5,
+    "conc8/u5/reason": "length",
+    "conc8/u5/tokens": [
+     85,
+     39,
+     68,
+     20,
+     41,
+     57,
+     79,
+     28,
+     39,
+     93,
+     93,
+     39,
+     59,
+     14,
+     86,
+     68,
+     80,
+     90,
+     82,
+     12,
+     78,
+     41,
+     76,
+     3,
+     3
+    ],
+    "conc8/u6/rank": 6,
+    "conc8/u6/reason": "length",
+    "conc8/u6/tokens": [
+     62,
+     81,
+     24,
+     64,
+     44,
+     46,
+     42,
+     61,
+     34,
+     24,
+     65,
+     88,
+     84,
+     63,
+     57,
+     69,
+     18,
+     84,
+     84,
+     29,
+     78,
+     27,
+     25,
+     72,
+     38,
+     90,
+     68,
+     72
+    ],
+    "conc8/u7/rank": 7,
+    "conc8/u7/reason": "length",
+    "conc8/u7/tokens": [
+     79,
+     34,
+     44,
+     72,
+     25,
+     62,
+     4,
+     13,
+     81,
+     38,
+     93,
+     77,
+     79,
+     56,
+     12,
+     18,
+     84,
+     57,
+     9,
+     68,
+     51,
+     45,
+     16,
+     31,
+     89,
+     54,
+     75,
+     23,
+     20,
+     89,
+     93
+    ]
+   },
+   "volatile": []
+  },
+  "evict": {
+   "values": {
+    "evict/p0/cached": 0,
+    "evict/p0/rank": 0,
+    "evict/p0/reason": "length",
+    "evict/p0/tokens": [
+     42,
+     73,
+     49,
+     18
+    ],
+    "evict/p0_again/cached": 0,
+    "evict/p0_again/rank": 6,
+    "evict/p0_again/reason": "length",
+    "evict/p0_again/tokens": [
+     42,
+     73,
+     49,
+     18
+    ],
+    "evict/p1/cached": 0,
+    "evict/p1/rank": 1,
+    "evict/p1/reason": "length",
+    "evict/p1/tokens": [
+     65,
+     21,
+     73,
+     85
+    ],
+    "evict/p2/cached": 0,
+    "evict/p2/rank": 2,
+    "evict/p2/reason": "length",
+    "evict/p2/tokens": [
+     25,
+     94,
+     53,
+     15
+    ],
+    "evict/p3/cached": 0,
+    "evict/p3/rank": 3,
+    "evict/p3/reason": "length",
+    "evict/p3/tokens": [
+     48,
+     42,
+     77,
+     82
+    ],
+    "evict/p4/cached": 0,
+    "evict/p4/rank": 4,
+    "evict/p4/reason": "length",
+    "evict/p4/tokens": [
+     8,
+     21,
+     57,
+     12
+    ],
+    "evict/p5/cached": 0,
+    "evict/p5/rank": 5,
+    "evict/p5/reason": "length",
+    "evict/p5/tokens": [
+     31,
+     63,
+     81,
+     16
+    ],
+    "evict/p5_again/cached": 192,
+    "evict/p5_again/rank": 7,
+    "evict/p5_again/reason": "length",
+    "evict/p5_again/tokens": [
+     31,
+     63,
+     81,
+     16
+    ],
+    "evict/ticks": [
+     [
+      "run",
+      16
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      9
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      9
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      9
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      9
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      9
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      9
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      9
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      9
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ]
+    ],
+    "evict/ticks.kinds": [
+     "run"
+    ],
+    "evict/ticks.max_dec": 0,
+    "evict/ticks.max_rows": 64,
+    "evict/ticks.n": 54,
+    "evict/ticks.rows": 1456
+   },
+   "volatile": []
+  },
+  "fail_recover": {
+   "values": {
+    "fail_recover/bad/cached": 0,
+    "fail_recover/bad/rank": 1,
+    "fail_recover/bad/reason": "memory",
+    "fail_recover/bad/tokens": [],
+    "fail_recover/extra.failed": "memory",
+    "fail_recover/ok1/cached": 0,
+    "fail_recover/ok1/rank": 0,
+    "fail_recover/ok1/reason": "length",
+    "fail_recover/ok1/tokens": [
+     21,
+     28,
+     52,
+     64,
+     17,
+     94
+    ],
+    "fail_recover/ok2/cached": 0,
+    "fail_recover/ok2/rank": 2,
+    "fail_recover/ok2/reason": "length",
+    "fail_recover/ok2/tokens": [
+     21,
+     28,
+     52,
+     64,
+     17,
+     94
+    ],
+    "fail_recover/ok3/cached": 0,
+    "fail_recover/ok3/rank": 3,
+    "fail_recover/ok3/reason": "length",
+    "fail_recover/ok3/tokens": [
+     26,
+     14,
+     3,
+     43,
+     63,
+     87
+    ],
+    "fail_recover/ticks": [
+     [
+      "run",
+      16
+     ],
+     [
+      "run",
+      30
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      31
+     ],
+     [
+      "run",
+      30
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      31
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ]
+    ],
+    "fail_recover/ticks.kinds": [
+     "run"
+    ],
+    "fail_recover/ticks.max_dec": 0,
+    "fail_recover/ticks.max_rows": 31,
+    "fail_recover/ticks.n": 20,
+    "fail_recover/ticks.rows": 153
+   },
+   "volatile": []
+  },
+  "fork4": {
+   "values": {
+    "fork4/extra.cached_sorted.f0": [
+     256,
+     256,
+     288,
+     300
+    ],
+    "fork4/f0/rank": 1,
+    "fork4/f0/reason": "length",
+    "fork4/f0/tokens": [
+     24,
+     63,
+     85,
+     35,
+     93,
+     20
+    ],
+    "fork4/f1/rank": 2,
+    "fork4/f1/reason": "length",
+    "fork4/f1/tokens": [
+     21,
+     75,
+     51,
+     61,
+     19,
+     92
+    ],
+    "fork4/f2/rank": 3,
+    "fork4/f2/reason": "length",
+    "fork4/f2/tokens": [
+     18,
+     87,
+     80,
+     56,
+     20,
+     50
+    ],
+    "fork4/f3/rank": 4,
+    "fork4/f3/reason": "length",
+    "fork4/f3/tokens": [
+     15,
+     68,
+     78,
+     95,
+     95,
+     8
+    ],
+    "fork4/ticks": [
+     [
+      "run",
+      16
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      44
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      47
+     ],
+     [
+      "run",
+      16
+     ],
+     [
+      "dec",
+      1
+     ],
+     [
+      "dec",
+      1
+     ],
+     [
+      "run",
+      16
+     ],
+     [
+      "dec",
+      1
+     ],
+     [
+      "dec",
+      1
+     ],
+     [
+      "pf",
+      [
+       12,
+       12
+      ]
+     ],
+     [
+      "dec",
+      1
+     ],
+     [
+      "pf",
+      [
+       3,
+       3,
+       3
+      ]
+     ],
+     [
+      "dec",
+      3
+     ],
+     [
+      "dec",
+      3
+     ],
+     [
+      "dec",
+      3
+     ],
+     [
+      "dec",
+      3
+     ],
+     [
+      "dec",
+      3
+     ]
+    ],
+    "fork4/ticks.kinds": [
+     "dec",
+     "pf",
+     "run"
+    ],
+    "fork4/ticks.max_dec": 3,
+    "fork4/ticks.max_rows": 64,
+    "fork4/ticks.n": 24,
+    "fork4/ticks.rows": 451,
+    "fork4/warm/cached": 0,
+    "fork4/warm/rank": 0,
+    "fork4/warm/reason": "length",
+    "fork4/warm/tokens": [
+     36,
+     24,
+     62,
+     52
+    ]
+   },
+   "volatile": []
+  },
+  "grow": {
+   "values": {
+    "grow/g0/cached": 0,
+    "grow/g0/rank": 0,
+    "grow/g0/reason": "length",
+    "grow/g0/tokens": [
+     40,
+     65,
+     83,
+     16,
+     21
+    ],
+    "grow/g1/cached": 128,
+    "grow/g1/rank": 1,
+    "grow/g1/reason": "length",
+    "grow/g1/tokens": [
+     81,
+     58,
+     76,
+     56,
+     30
+    ],
+    "grow/g2/cached": 192,
+    "grow/g2/rank": 2,
+    "grow/g2/reason": "length",
+    "grow/g2/tokens": [
+     7,
+     51,
+     20,
+     5,
+     13
+    ],
+    "grow/g_again/cached": 320,
+    "grow/g_again/rank": 3,
+    "grow/g_again/reason": "length",
+    "grow/g_again/tokens": [
+     7,
+     51,
+     20,
+     5,
+     13
+    ],
+    "grow/ticks": [
+     [
+      "run",
+      16
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      22
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      58
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      30
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      30
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ]
+    ],
+    "grow/ticks.kinds": [
+     "run"
+    ],
+    "grow/ticks.max_dec": 0,
+    "grow/ticks.max_rows": 64,
+    "grow/ticks.n": 26,
+    "grow/ticks.rows": 492
+   },
+   "volatile": []
+  },
+  "overflow": {
+   "values": {
+    "overflow/after/cached": 0,
+    "overflow/after/rank": 0,
+    "overflow/after/reason": "length",
+    "overflow/after/tokens": [
+     21,
+     28,
+     52,
+     64,
+     17,
+     94
+    ],
+    "overflow/extra.raised": "ValueError",
+    "overflow/near_full/cached": 0,
+    "overflow/near_full/rank": 1,
+    "overflow/near_full/reason": "length",
+    "overflow/near_full/tokens": [
+     48,
+     86
+    ],
+    "overflow/ticks": [
+     [
+      "run",
+      16
+     ],
+     [
+      "run",
+      30
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      61
+     ],
+     [
+      "run",
+      1
+     ]
+    ],
+    "overflow/ticks.kinds": [
+     "run"
+    ],
+    "overflow/ticks.max_dec": 0,
+    "overflow/ticks.max_rows": 64,
+    "overflow/ticks.n": 72,
+    "overflow/ticks.rows": 4145
+   },
+   "volatile": []
+  },
+  "solo": {
+   "values": {
+    "solo/a/cached": 0,
+    "solo/a/rank": 0,
+    "solo/a/reason": "length",
+    "solo/a/tokens": [
+     21,
+     28,
+     52,
+     64,
+     17,
+     94,
+     21,
+     52,
+     77,
+     12,
+     39,
+     72,
+     44,
+     6,
+     43,
+     66,
+     19,
+     85,
+     7,
+     17,
+     40,
+     48,
+     21,
+     61
+    ],
+    "solo/ticks": [
+     [
+      "run",
+      16
+     ],
+     [
+      "run",
+      30
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ]
+    ],
+    "solo/ticks.kinds": [
+     "run"
+    ],
+    "solo/ticks.max_dec": 0,
+    "solo/ticks.max_rows": 30,
+    "solo/ticks.n": 25,
+    "solo/ticks.rows": 69
+   },
+   "volatile": []
+  },
+  "spec_off": {
+   "values": {
+    "spec_off/extra.batch_spec_rounds": false,
+    "spec_off/extra.cached_sorted.s0": [
+     0,
+     96,
+     96,
+     96
+    ],
+    "spec_off/s0/rank": 0,
+    "spec_off/s0/reason": "length",
+    "spec_off/s0/tokens": [
+     27,
+     8,
+     80,
+     74,
+     88,
+     49,
+     35,
+     94,
+     14,
+     59,
+     38,
+     7
+    ],
+    "spec_off/s1/rank": 1,
+    "spec_off/s1/reason": "length",
+    "spec_off/s1/tokens": [
+     28,
+     46,
+     20,
+     82,
+     59,
+     92,
+     83,
+     19,
+     4,
+     70,
+     96,
+     19
+    ],
+    "spec_off/s2/rank": 2,
+    "spec_off/s2/reason": "length",
+    "spec_off/s2/tokens": [
+     29,
+     84,
+     54,
+     90,
+     30,
+     73,
+     14,
+     87,
+     22,
+     51,
+     60,
+     3
+    ],
+    "spec_off/s3/rank": 3,
+    "spec_off/s3/reason": "length",
+    "spec_off/s3/tokens": [
+     30,
+     28,
+     88,
+     67,
+     95,
+     90,
+     14,
+     13,
+     5,
+     11,
+     84,
+     31
+    ],
+    "spec_off/ticks": [
+     [
+      "run",
+      16
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      32
+     ],
+     [
+      "pf",
+      [
+       7,
+       7
+      ]
+     ],
+     [
+      "dec",
+      2
+     ],
+     [
+      "run",
+      7
+     ],
+     [
+      "dec",
+      3
+     ],
+     [
+      "dec",
+      3
+     ],
+     [
+      "run",
+      7
+     ],
+     [
+      "dec",
+      4
+     ],
+     [
+      "dec",
+      4
+     ],
+     [
+      "dec",
+      4
+     ],
+     [
+      "dec",
+      4
+     ],
+     [
+      "dec",
+      4
+     ],
+     [
+      "dec",
+      4
+     ],
+     [
+      "dec",
+      4
+     ],
+     [
+      "dec",
+      4
+     ],
+     [
+      "dec",
+      2
+     ],
+     [
+      "dec",
+      1
+     ],
+     [
+      "dec",
+      1
+     ]
+    ],
+    "spec_off/ticks.kinds": [
+     "dec",
+     "pf",
+     "run"
+    ],
+    "spec_off/ticks.max_dec": 4,
+    "spec_off/ticks.max_rows": 64,
+    "spec_off/ticks.n": 20,
+    "spec_off/ticks.rows": 184
+   },
+   "volatile": []
+  },
+  "spec_on": {
+   "values": {
+    "spec_on/extra.batch_spec_rounds": true,
+    "spec_on/extra.cached_sorted.s0": [
+     0,
+     96,
+     96,
+     96
+    ],
+    "spec_on/s0/rank": 0,
+    "spec_on/s0/reason": "length",
+    "spec_on/s0/tokens": [
+     27,
+     8,
+     80,
+     74,
+     88,
+     49,
+     35,
+     94,
+     14,
+     59,
+     38,
+     7
+    ],
+    "spec_on/s1/rank": 1,
+    "spec_on/s1/reason": "length",
+    "spec_on/s1/tokens": [
+     28,
+     46,
+     20,
+     82,
+     59,
+     92,
+     83,
+     19,
+     4,
+     70,
+     96,
+     19
+    ],
+    "spec_on/s2/rank": 2,
+    "spec_on/s2/reason": "length",
+    "spec_on/s2/tokens": [
+     29,
+     84,
+     54,
+     90,
+     30,
+     73,
+     14,
+     87,
+     22,
+     51,
+     60,
+     3
+    ],
+    "spec_on/s3/rank": 3,
+    "spec_on/s3/reason": "length",
+    "spec_on/s3/tokens": [
+     30,
+     28,
+     88,
+     67,
+     95,
+     90,
+     14,
+     13,
+     5,
+     11,
+     84,
+     31
+    ],
+    "spec_on/ticks": [
+     [
+      "run",
+      16
+     ],
+     [
+      "run",
+      64
+     ],
+     [
+      "run",
+      32
+     ],
+     [
+      "pf",
+      [
+       7,
+       7
+      ]
+     ],
+     [
+      "ver",
+      2,
+      4
+     ],
+     [
+      "run",
+      7
+     ],
+     [
+      "ver",
+      3,
+      4
+     ],
+     [
+      "ver",
+      3,
+      4
+     ],
+     [
+      "run",
+      7
+     ],
+     [
+      "ver",
+      4,
+      4
+     ],
+     [
+      "ver",
+      2,
+      4
+     ],
+     [
+      "ver",
+      1,
+      4
+     ],
+     [
+      "ver",
+      1,
+      4
+     ]
+    ],
+    "spec_on/ticks.kinds": [
+     "pf",
+     "run",
+     "ver"
+    ],
+    "spec_on/ticks.max_dec": 4,
+    "spec_on/ticks.max_rows": 64,
+    "spec_on/ticks.n": 13,
+    "spec_on/ticks.rows": 156
+   },
+   "volatile": []
+  }
+ },
+ "sha": "2c020504e"
+}

@@ -1,0 +1,8 @@
+k=2048 tri floats=2098176 units/block=1030 link=21.0 MB/s (modelled), 4 distinct synthetic factors, all round-trips bit-identical
+format                  MB/unit  ratio  enc s  dec s  GB/block xfer s/block
+npz f32 tri (today)        8.39  1.000  0.000  0.000      8.65          412
+zlib1                      7.27  0.866  0.103  0.008      7.48          356
+zlib6                      7.22  0.861  0.310  0.008      7.44          354
+zstd3                      7.26  0.865  0.017  0.007      7.47          356
+zstd9                      7.20  0.858  0.046  0.006      7.42          353
+dedup: a factor shared by g K-groups / units is sent once -> divide the row by g (ERNIE: w1|w3 of an expert share one unit; real sharing = K groups only)

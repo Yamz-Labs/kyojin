@@ -1,0 +1,87 @@
+Kyojin
+Copyright 2025-2026 Yamz Labs
+
+This product is licensed under the MIT License (see LICENSE).
+
+-------------------------------------------------------------------------------
+Third-party components
+
+Kyojin includes code from the projects below. Each keeps its own license; the
+license texts are in THIRD_PARTY_LICENSES, and every file that contains
+third-party code says so in its header (the chat templates, which are rendered as
+they are, are identified here).
+
+- ExLlamaV3 (turboderp-org/exllamav3), MIT, Copyright (c) 2025 Turboderp.
+  kyojin_core/ext/csrc/, kyojin_core/ext/exl3_linear.py,
+  kyojin_core/ext/gdn_fn/, kyojin_core/ext/attn_fn/, kyojin_core/ref/exl3.py,
+  kyojin_core/graph/exl3_layout.py, tools/conv/vendor/conv_viterbi.py,
+  tools/conv_generic.py.
+
+- Flash Linear Attention (fla-org/flash-linear-attention, v0.5.2), MIT,
+  Copyright (c) 2023-2026 Songlin Yang, Yu Zhang, Zhiyuan Li.
+  kyojin_core/ext/fla/.
+
+- mlx-vlm (Blaizzy/mlx-vlm), MIT, Copyright (c) 2025 Prince Canuma.
+  Functions that follow its reference code: kyojin_core/backends/mlx_kda.py,
+  kyojin_core/ext/mlx/engram_rows.py, kyojin_core/vision/halfrope_prep.py.
+
+- mlx-serve (ddalcu/mlx-serve, commit 66c788b), MIT, Copyright (c) 2026 David
+  Dalcu. The fused DSA sparse latent-attention Metal text
+  (src/plugins/glm5_next/kernels/dsa_sparse_nax*.metal) in
+  kyojin_core/ext/mlx/sparse_attn.py, reused with its rope branch by
+  kyojin_core/ext/mlx/mla_flash_pf.py. Its upstream is oMLX (below).
+
+- oMLX (jundot/omlx), Apache-2.0, Copyright 2025 oMLX contributors.
+  Metal kernels adapted or re-written from its patches (each file header names
+  the oMLX source): kyojin_core/ext/mlx/sparse_attn.py and mla_flash_pf.py
+  (through mlx-serve), kda_pf.py, kda_decode_fused.py, foreign_kqnax.py,
+  and idx_topk.py (in part). Kernel designs and schedules after
+  oMLX, with our own Metal text: foreign_pfq8.py.
+
+- llama.cpp / ggml (ggml-org/llama.cpp), MIT,
+  Copyright (c) 2023-2026 The ggml authors.
+  Tables generated or transcribed from it: kyojin_core/weights/ggml_grids.py,
+  ggml_grids_gen.py, ggml_seeds.py, kyojin_core/weights/ids/gguf_pre.py,
+  kyojin_core/ext/csrc/foreign_quant/fq_tables.cuh and fq_tables_iq.cuh.
+
+- vLLM (vllm-project/vllm), Apache-2.0, Copyright contributors to the vLLM
+  project. The compressed NVFP4 scale decoder (nvfp4_utils.py) ported to numpy
+  in kyojin_core/weights/csf_scale.py.
+
+- sushi (beamivalice/sushi, commit 0f4f00b), MIT, Copyright (c) 2026
+  Theinruj Toranavikrai, Copyright (c) 2026 David Dalcu. Kernel design ideas and fused stage/MoE
+  layouts adapted in kyojin_core/ext/mlx/metal_src.py.
+
+- MLX (ml-explore/mlx), MIT, Copyright (c) 2023 Apple Inc. The step loop of its
+  fused attention kernel (steel_attention_nax.h) in
+  kyojin_core/ext/mlx/attn_flash_pf.py, with our own bias, window, ring and sink.
+  The order of the adds of its one-row GEMV (mlx/backend/metal/kernels/gemv.h) in
+  kyojin_core/ext/mlx/norm_fold.py. Its decode attention kernels, cut down and
+  changed, in kyojin_core/ext/mlx/sdpa_dec.py and sdpa_len.py.
+
+- ERNIE-5.5-Flash (baidu/ERNIE-5.5-Flash-Preview), Apache-2.0 as declared by
+  the model repository. decoding_ernie.py, vendored as
+  kyojin_core/chat/ernie_decoding.py (modified: imports and quoting of
+  attribute values); encoding_ernie.py, vendored unchanged as
+  kyojin_core/chat/ernie_encoding.py.
+
+- DeepSeek-V4.1-Flash-1214 (deepseek-ai), MIT, Copyright (c) 2023 DeepSeek.
+  Its encoding/encoding.py, ported in kyojin_core/chat/ds41_render.py.
+
+- GLM-5.3-Flash (zai-org), MIT, Copyright (c) 2026 Z.AI Co., Ltd. Its chat
+  template, modified: kyojin_core/chat/assets/glm53-template-medium.jinja.
+
+- Qwen3.8 (Qwen), Apache-2.0, Copyright 2026 Alibaba Cloud. Its chat template,
+  modified: kyojin_core/chat/assets/qwen38-template-effort.jinja.
+
+- The benchmark texts in tools/matrix_bench_corpus/code.txt are taken from the
+  Python standard library (PSF License 2.0, Copyright (c) Python Software
+  Foundation); see the README in that directory.
+
+- Composable Kernel (ROCm/composable_kernel, commit 6f44fdf90f69), MIT,
+  Copyright (c) 2018-2025 Advanced Micro Devices, Inc. No source is copied
+  into this tree: its kernels are compiled into libckmla.so (Strix Halo), which
+  the ready-made engine ships.
+
+- mlx-lm (ml-explore/mlx-lm), MIT, Copyright (c) 2023 Apple Inc., is a runtime
+  dependency on the Mac backend; no mlx-lm source is copied into this tree.

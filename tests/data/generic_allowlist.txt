@@ -1,0 +1,24 @@
+# Frozen model-named knobs / branches in kyojin_core runtime (tests/test_generic_guard.py), trunk c1110cccb, 12-10.
+# Scope: kyojin_core outside graph/builders/, weights/tables/, weights/ids/, chat/ (+ csrc/metal string literals).
+# This list may only SHRINK: turn the path into a generic op (op type / shape / format, default ON) or delete it, and
+# remove its line in the same commit. A new entry is never added (the guard fails the gate).
+# Origin: state/reports/model_named_knobs_1210.txt (97 knobs at 048f98f2c); at c1110cccb 5 of them are only named in
+# docstrings/comments or chat/ (not runtime reads) and 3 more are read (legacy aliases KYOJIN_KQ_GMM_GLM,
+# KYOJIN_MLX_INK2_OPS_METAL in opflags.py; KYOJIN_SERVE_ERNIE_ROCM in backends/torch_serve.py) -> 95 knobs (90 after the T1 sweep of server/engine/spec).
+# Registries (CHEF 12-10): arch-keyed registry keys outside graph/builders, weights/tables, weights/ids, chat/ are frozen too
+# (vision @_register / @register, ext/mlx/foreign_xform _SETS, server/mlx_engine aliases, backends/torch_serve LOADERS, ...).
+# Format: 'knob <NAME>', 'compare <file>::<scope>::<literal> [xN]', 'registry <file>::<container>::<key> [xN]'.
+registry ext/mlx/foreign_xform.py::_SETS::gemma2
+registry ext/mlx/foreign_xform.py::_SETS::gemma3
+registry ext/mlx/foreign_xform.py::_SETS::lfm2moe
+registry ext/mlx/foreign_xform.py::_SETS::llama
+registry ext/mlx/foreign_xform.py::_SETS::mistral3
+registry ext/mlx/foreign_xform.py::_SETS::nemotron_h_moe
+registry ext/mlx/foreign_xform.py::_SETS::qwen2moe
+registry ext/mlx/foreign_xform.py::_SETS::qwen35
+registry ext/mlx/foreign_xform.py::_SETS::qwen35moe
+registry ext/mlx/foreign_xform.py::_SETS::qwen4exp
+registry server/mlx_meta.py::_BUILDER_ALIAS::inkling2_loop
+registry backends/mlx_vision/towers.py::@register::muse_glimmer_vision
+registry backends/torch_vision/towers.py::@register::muse_glimmer_vision
+registry ext/mlx/foreign_xform.py::_SETS::muse-glimmer

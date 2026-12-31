@@ -1,0 +1,464 @@
+{
+ "ops": [
+  {
+   "verdict": "same",
+   "why": "kernel interface of the MLX blocks: no graph builder emits these names, the torch blocks reach the same math inside attn_*, gdn, kda, hc_* and rmsnorm",
+   "names": [
+    "add_f32",
+    "attn_mla_absorbed",
+    "attn_mla_prefill",
+    "attn_sdpa",
+    "attn_sparse_dsa_decode",
+    "attn_sparse_dsa_rows",
+    "attn_sparse_prefill",
+    "hc_expand",
+    "hc_mixes",
+    "hc_partials",
+    "hc_pre",
+    "kv_cache",
+    "linear_attn_gdn_pre",
+    "linear_attn_gdn_step",
+    "linear_attn_kda",
+    "linear_grouped",
+    "rmsnorm_f32",
+    "rope",
+    "rope_tables"
+   ]
+  },
+  {
+   "verdict": "refused",
+   "why": "a graph with this block does not load on torch: Executor raises BlockUnsupported 'backend <name> lacks blocks: [engram_qk]'",
+   "names": [
+    "engram_qk"
+   ]
+  },
+  {
+   "verdict": "same",
+   "why": "linear() with the roundings folded into one launch, called by the torch blocks only; MLX casts around linear()",
+   "names": [
+    "linear_cast"
+   ]
+  }
+ ],
+ "many_hooks": [
+  {
+   "verdict": "refused",
+   "why": "its block engram_qk does not load on torch (see ops)",
+   "names": [
+    "engram_qk_batch"
+   ]
+  },
+  {
+   "verdict": "same",
+   "why": "the walker splits the rows per session and calls the op itself: same values",
+   "names": [
+    "rope_head_norm_sessions",
+    "rope_heads_sessions"
+   ]
+  }
+ ],
+ "optional_attributes": [
+  {
+   "verdict": "open",
+   "why": "several users' attention over keys an indexer selected takes one launch on a static store (torch); MLX has no such kernel and runs it user by user (graph/path_report says so)",
+   "names": [
+    "kv_static"
+   ]
+  },
+  {
+   "verdict": "same",
+   "why": "output norm + residual + next norm in one launch (span norm_add_rmsnorm): MLX runs the span of that name from engine/fused_seams, through its op table (norm_add_rms)",
+   "names": [
+    "norm_add_rmsnorm"
+   ]
+  },
+  {
+   "verdict": "machine",
+   "why": "one spread copy of rows read by several weights (wdtype_mm.row_pad): only the gfx11 caps give a row period; on CUDA the row stride does not matter (RTX 3090: within 1 %), MLX has no such copy",
+   "names": [
+    "same_rows"
+   ]
+  },
+  {
+   "verdict": "machine",
+   "why": "a draft on part of the vocabulary rows of the quantized head: on the Mac the head is a small part of a draft and a cut lost tokens per second on a 27B pack (32768 rows -5 %, 16384 rows -15 %); half the rows was not measured there",
+   "names": [
+    "draft_head_rows"
+   ]
+  },
+  {
+   "verdict": "machine",
+   "why": "kernel set of the in-place static KV store: on CUDA it sits on the block set (backends/cuda/blocks_exl3_gdn_kda), not on the backend class; MLX has no in-place store",
+   "names": [
+    "gqa_static_kern"
+   ]
+  },
+  {
+   "verdict": "machine",
+   "why": "order of independent launches (graph/launch_order): a CUDA / HIP stream already runs its launches one after the other, Metal runs them side by side",
+   "names": [
+    "run_after"
+   ]
+  },
+  {
+   "verdict": "machine",
+   "why": "the second queue of a captured step (graph/side_queue): a device graph runs one launch behind the other unless it is given a second branch, Metal runs independent launches side by side by itself",
+   "names": [
+    "side_queue"
+   ]
+  },
+  {
+   "verdict": "machine",
+   "why": "graph capture (CUDA graphs / HIP graphs); MLX compiles its step instead",
+   "names": [
+    "_weights_graph_ok",
+    "capture_safe",
+    "capture_safe_for",
+    "capture_safe_multi"
+   ]
+  },
+  {
+   "verdict": "machine",
+   "why": "mx.compile of a run of stateless nodes; the torch engines capture graphs instead",
+   "names": [
+    "seg_compile",
+    "seg_compile_blocks"
+   ]
+  },
+  {
+   "verdict": "machine",
+   "why": "handles on the torch kernel modules; absent = the MLX kernels are reached through its own classes",
+   "names": [
+    "K",
+    "_exl3_kernels",
+    "raw_dense_fmts",
+    "raw_expert_fmts"
+   ]
+  },
+  {
+   "verdict": "same",
+   "why": "layout of a torch-only store (in-place conv ring, static {kk, vv, n} draft KV); MLX has its own fixed states",
+   "names": [
+    "conv_ring_native",
+    "static_kv_ok"
+   ]
+  },
+  {
+   "verdict": "same",
+   "why": "draft-head states, weights and lanes of the lazy-array engine; the shared head falls back to new_state, the bound weights and graph/batch.run_batch",
+   "names": [
+    "draft_layer_weights",
+    "draft_new_state",
+    "draft_run_lanes",
+    "draft_settle"
+   ]
+  },
+  {
+   "verdict": "machine",
+   "why": "the node being run, read by the residual add + norm pairs and head-major edges of the HIP plan; the CUDA plan has neither",
+   "names": [
+    "node_aware"
+   ]
+  },
+  {
+   "verdict": "same",
+   "why": "several products of one input in one launch; absent = one linear() per weight",
+   "names": [
+    "linear_multi"
+   ]
+  },
+  {
+   "verdict": "same",
+   "why": "0, the default of every reader",
+   "names": [
+    "decode_rows_fast"
+   ]
+  },
+  {
+   "verdict": "same",
+   "why": "weights read in place in their stored type (fp8 blocks, bf16 router / compressor / gated mix); elsewhere the binder makes an fp16 copy at load. bf16 -> fp16 takes no more memory, and the decode kernel of the gated mix reads fp16 weights too (fastops_triton._MixKit.plan). On a 3090 the stored type is slower, us fp16 copy / stored: block fp8 group_linear 8 x 1024 x 1024 1 row 23/26, 4 rows 36/48, 512 rows 123/223; bf16 router 512 x 3072 1 row 18/16, 512 rows 42/128, 2048 rows 144/436",
+   "names": [
+    "fp8_native_blocks",
+    "stored_dtype_block_roles",
+    "stored_dtype_roles"
+   ]
+  },
+  {
+   "verdict": "same",
+   "why": "handle on the HIP prefill library; None makes the shared kernel module open its own",
+   "names": [
+    "so"
+   ]
+  },
+  {
+   "verdict": "same",
+   "why": "bound on the op stack of the CUDA backend (be.fast), where the blocks that read it run",
+   "names": [
+    "_mla_absorb_f16"
+   ]
+  },
+  {
+   "verdict": "same",
+   "why": "the CUDA backend is composed (be.ref), the others inherit the reference",
+   "names": [
+    "ref"
+   ]
+  },
+  {
+   "verdict": "open",
+   "why": "the sign copy of a draft's vocab head (graph/draft_screen): on with torch (gfx1151: 1.10 -> 0.445 ms; RTX 3090: 0.49 -> 0.14 ms). Metal keeps the 4-bit copy: M5 Ultra, 262144 x 3072, 4-bit -> signs, 1 row 0.77 / 0.86 -> 0.80 / 0.84 ms, 4 rows 1.68 -> 1.50 (under 1 % of a round)",
+   "names": [
+    "draft_head_signs"
+   ]
+  }
+ ],
+ "op_table": [
+  {
+   "verdict": "machine",
+   "why": "planning of the Mac linears so that a row keeps its bits whatever the launch holds (one batched draft pass == one pass a session); asked with getattr, torch drafts one session a pass",
+   "names": [
+    "row_invariant",
+    "row_invariant_ok"
+   ]
+  },
+  {
+   "verdict": "open",
+   "why": "a top-k draw screens the output head (graph/head_screen) on the torch cards only: the k-th value costs one topk there; on MLX the gain is not measured, a top-k draw keeps the full head",
+   "names": [
+    "HEAD_SCREEN_TOPK"
+   ]
+  },
+  {
+   "verdict": "same",
+   "why": "silu(g) * u in one launch: an eager framework needs the kernel, mx.compile joins the two elementwise ops of a compiled round by itself",
+   "names": [
+    "silu_mul"
+   ]
+  },
+  {
+   "verdict": "same",
+   "why": "table entries of one framework's own kernels and lazy evaluation, called by modules of that framework only",
+   "names": [
+    "add_rms",
+    "norm_add_rms",
+    "add_rms_moe",
+    "async_eval",
+    "clear_cache",
+    "copy_row",
+    "depth_mix_rows",
+    "fold_on",
+    "gated_slots",
+    "gather_experts",
+    "head_clip",
+    "hybrid_on",
+    "mx",
+    "on_gpu",
+    "quantize",
+    "quantized_mm",
+    "route_select",
+    "try_eval"
+   ]
+  },
+  {
+   "verdict": "same",
+   "why": "table entries of in-place torch buffers, pinned host memory, device placement and capture, called by modules of that framework only",
+   "names": [
+    "absorb",
+    "absorb_each_tile",
+    "accelerator",
+    "can_pin",
+    "capture_pool",
+    "cat_into",
+    "cumprod",
+    "dense_tile",
+    "draw",
+    "exp2",
+    "graph_fn",
+    "hip_build",
+    "host_bytes",
+    "host_ints",
+    "host_zeros",
+    "logaddexp2",
+    "new_rows",
+    "pinned_ok",
+    "resolved_device",
+    "same_device",
+    "same_start",
+    "set_index_window",
+    "slot_attend",
+    "start_of",
+    "state_caps",
+    "static_copy",
+    "tile_eval",
+    "uniform"
+   ]
+  },
+  {
+   "verdict": "same",
+   "why": "the one-launch append of arrays that are immutable values (kv/own_rows, inside a traced step). torch writes a session's rows in place: one row a session costs no launch, the attention launch writes it (triton_gqa.attn_decode_sessions, FOLD), several rows of all sessions are one launch (triton_gqa._kv_write_sessions)",
+   "names": [
+    "append_rows"
+   ]
+  },
+  {
+   "verdict": "open",
+   "why": "the sign copy of a draft's vocab head (graph/draft_screen): on with torch (gfx1151: 1.10 -> 0.445 ms; RTX 3090: 0.49 -> 0.14 ms). Metal keeps the 4-bit copy: M5 Ultra, 262144 x 3072, 4-bit -> signs, 1 row 0.77 / 0.86 -> 0.80 / 0.84 ms, 4 rows 1.68 -> 1.50 (under 1 % of a round)",
+   "names": [
+    "DRAFT_SIGNS"
+   ]
+  }
+ ],
+ "engine_features": [
+  {
+   "verdict": "refused",
+   "why": "--ced off MLX exits with 'CED prefill is an engine path of --device mlx'; --no-ced / --ced-tail print a 'no effect' line",
+   "names": [
+    "ced_prefill"
+   ]
+  },
+  {
+   "verdict": "machine",
+   "why": "marks the server path of the lazy-array engine, not a user feature",
+   "names": [
+    "native_engine"
+   ]
+  },
+  {
+   "verdict": "refused",
+   "why": "--kvwin is refused on MLX, KYOJIN_KVWIN is named at load by server/mlx_meta.kv_format_notes",
+   "names": [
+    "kvwin"
+   ]
+  }
+ ],
+ "plans": [
+  {
+   "verdict": "open",
+   "why": "two blocks still run eagerly in the CUDA capture: the k-pool indexer and the engram. Same tokens, slower step; opening them needs the validation the token indexer and the latent MoE passed on a 3090 (14 layers of a 72-layer MXFP4 pack, 3000-token prompt, one row: step 6.65 -> 4.6 ms, 24 steps of 24 with the same bits)",
+   "names": [
+    "plan.capture",
+    "plan.multi_verdict",
+    "plan.rowtable_blocks_multi"
+   ]
+  },
+  {
+   "verdict": "same",
+   "why": "kernel choice per card with the same contract, each picked on its own timings",
+   "names": [
+    "plan.first",
+    "plan.record_moe",
+    "plan.rules",
+    "table.bias_head_dims",
+    "table.blocks",
+    "table.ctrl_dtype",
+    "table.head_steps",
+    "table.linear_steps",
+    "table.moe_shared",
+    "table.packed_gate_rows",
+    "table.prefill_fp16",
+    "table.promote_add",
+    "table.route_launch",
+    "table.row_ops",
+    "table.segmented_proj",
+    "table.sliced_merge"
+   ]
+  },
+  {
+   "verdict": "open",
+   "why": "the 12.25-bit copy of large bf16 matrices has its CUDA kernel (18432x3072, 1 row: 147 -> 107 us on a 3090) but no gain of the served step yet, so CUDA keeps it off",
+   "names": [
+    "table.block_exp",
+    "table.block_exp_opt"
+   ]
+  },
+  {
+   "verdict": "open",
+   "why": "one launch over the 8.25-bit planes for 9..64 rows is written on the ROCm gfx11 WMMA (wd_mm.hip); CUDA has no such kernel and keeps its 8.25-bit path off",
+   "names": [
+    "table.block_exp_wide"
+   ]
+  },
+  {
+   "verdict": "open",
+   "why": "routed experts on a second queue of the captured step: on where a whole pass was measured with it (gfx1151, a 95B MXFP4 pack, 4 rows 34.3 -> 32.3 ms). The same code runs on CUDA; no pass was measured there",
+   "names": [
+    "table.side_queue"
+   ]
+  },
+  {
+   "verdict": "machine",
+   "why": "prefill chunk that keeps the shared-memory card inside its launch limits",
+   "names": [
+    "plan.bias_sink_chunk",
+    "plan.raw_prefill_chunk"
+   ]
+  }
+ ],
+ "server_options": [
+  {
+   "verdict": "same",
+   "why": "read by main() before it hands over to main_mlx: template_text, KYOJIN_NATIVE_ONLY and KYOJIN_KV_BITS are set for both",
+   "names": [
+    "chat_template",
+    "k_bits",
+    "native_only",
+    "v_bits"
+   ]
+  }
+ ],
+ "health": [
+  {
+   "verdict": "machine",
+   "why": "counters of a mechanism only this engine has (slot arena, per-session marks | whole-state snapshots, device sampler, chunk override)",
+   "names": [
+    "pc_budget_bytes",
+    "pc_marks",
+    "pc_max_snapshots",
+    "pc_ns",
+    "pc_snapshots",
+    "prefill_chunk",
+    "sampler_mx_draws",
+    "sampler_mx_host",
+    "slot_arena",
+    "state_tokens"
+   ]
+  },
+  {
+   "verdict": "open",
+   "why": "runtime memory-pressure relief exists on MLX only: the torch engines (a unified-memory APU included) give nothing back while serving",
+   "names": [
+    "mem_pressure_reliefs",
+    "mem_pressure_snaps_evicted"
+   ]
+  },
+  {
+   "verdict": "open",
+   "why": "/health of the MLX engine does not name a disabled batched speculation or its cost",
+   "names": [
+    "batch_spec_cost",
+    "batch_spec_cost_sampled",
+    "batch_spec_off"
+   ]
+  }
+ ],
+ "stored_formats": [
+  {
+   "verdict": "same",
+   "why": "not a format of a pack: the torch loader's one-scale layout of a dense Q4_K matrix. Metal keeps the Q4_K blocks, expert stacks too, and prompt rows of this layout go to backends/w4_gemm, which reads it in place",
+   "names": [
+    "experts/q4_one",
+    "few_rows/q4_one",
+    "prompt_rows/q4_one"
+   ]
+  }
+ ],
+ "settings": [
+  {
+   "verdict": "refused",
+   "why": "read by the shared Engine._company, used only where the engine sets no company_min: the MLX engine batches from two users",
+   "names": [
+    "KYOJIN_BATCH_MIN"
+   ]
+  }
+ ]
+}

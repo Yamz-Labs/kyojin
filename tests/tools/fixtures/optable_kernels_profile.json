@@ -1,0 +1,121 @@
+{
+ "schema": 1,
+ "machine": "fake-box",
+ "model": "fake-moe",
+ "goal": "decode_t1",
+ "wall_ms": 38.5,
+ "kernels": [
+  {
+   "name": "Cijk_Ailk_Bljk_BBS_BH_MT64x64x32_SN_1LDSB0",
+   "count": 1290,
+   "total_ms": 9.87
+  },
+  {
+   "name": "void cutlass::Kernel<cutlass_80_wmma_tensorop_bf16_s161616gemm_bf16_16x16_128x1_tn_align8>",
+   "count": 64,
+   "total_ms": 1.12
+  },
+  {
+   "name": "nvjet_sm90_tst_128x64_64x6_2x1_v_bz_TNN",
+   "count": 43,
+   "total_ms": 0.95
+  },
+  {
+   "name": "void exl3_trellis_gemv_kernel<4>(half const*, unsigned short const*, half*)",
+   "count": 860,
+   "total_ms": 6.4
+  },
+  {
+   "name": "void flash_fwd_splitkv_kernel<Flash_fwd_kernel_traits<128, 64, 64, 4>>",
+   "count": 43,
+   "total_ms": 2.05
+  },
+  {
+   "name": "mla_decode_attn_kernel(bf16*, bf16*, int)",
+   "count": 43,
+   "total_ms": 1.73
+  },
+  {
+   "name": "void swa_window_kernel<64>(float*, float const*)",
+   "count": 21,
+   "total_ms": 0.31
+  },
+  {
+   "name": "void rms_norm_kernel<bf16>(bf16*, bf16 const*, float)",
+   "count": 129,
+   "total_ms": 0.64
+  },
+  {
+   "name": "void rotary_embedding_kernel<bf16, true>(long*, bf16*, bf16*)",
+   "count": 43,
+   "total_ms": 0.48
+  },
+  {
+   "name": "void moe_topk_softmax_kernel<float, 8>(float*, int*, int)",
+   "count": 42,
+   "total_ms": 0.7
+  },
+  {
+   "name": "void grouped_gemm_expert_kernel<bf16>(bf16 const*, int const*)",
+   "count": 84,
+   "total_ms": 5.9
+  },
+  {
+   "name": "void at::native::index_add_kernel<float>(float*, long*, float*)",
+   "count": 42,
+   "total_ms": 0.39
+  },
+  {
+   "name": "void scatter_gather_kernel<int>(int*, long*)",
+   "count": 42,
+   "total_ms": 0.21
+  },
+  {
+   "name": "void softmax_warp_forward<float, float, float, 10>(float*, float const*)",
+   "count": 43,
+   "total_ms": 0.15
+  },
+  {
+   "name": "void at::native::vectorized_elementwise_kernel<4, CUDAFunctor_add<bf16>>",
+   "count": 412,
+   "total_ms": 0.88
+  },
+  {
+   "name": "void at::native::elementwise_kernel<128, 2>(TensorIteratorBase&)",
+   "count": 300,
+   "total_ms": 0.51
+  },
+  {
+   "name": "void at::native::cat_kernel<bf16>(bf16*, CatArrInputTensor*)",
+   "count": 86,
+   "total_ms": 0.22
+  },
+  {
+   "name": "Memcpy DtoD (Device -> Device)",
+   "count": 129,
+   "total_ms": 0.33
+  },
+  {
+   "name": "void at::native::unrolled_elementwise_kernel<direct_copy_kernel_cuda>",
+   "count": 150,
+   "total_ms": 0.28
+  },
+  {
+   "name": "sinkhorn_mhc_gates_kernel(float*, float*)",
+   "count": 86,
+   "total_ms": 0.9
+  },
+  {
+   "name": "lm_head_argmax_kernel(bf16 const*, long*)",
+   "count": 1,
+   "total_ms": 0.42
+  },
+  {
+   "name": "my_mystery_kernel_v7",
+   "count": 12,
+   "total_ms": 0.26
+  }
+ ],
+ "backend": "cuda",
+ "ctx": 2048
+}

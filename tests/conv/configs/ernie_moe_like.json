@@ -1,0 +1,1 @@
+{"model_type":"ernie4_5_moe","num_hidden_layers":8,"hidden_size":2048,"num_attention_heads":16,"num_key_value_heads":4,"intermediate_size":6144,"moe_intermediate_size":1024,"moe_num_experts":16,"moe_num_shared_experts":2,"moe_layer_start_index":1,"moe_layer_end_index":-1,"moe_layer_interval":1,"vocab_size":103424,"tie_word_embeddings":true}

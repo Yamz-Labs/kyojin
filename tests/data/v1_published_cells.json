@@ -1,0 +1,654 @@
+{
+ "cells": [
+  {
+   "machine": "mac",
+   "model": "ds41",
+   "metric": "decode",
+   "ctx": "128K",
+   "v1": 57.0,
+   "source": "kyojin-mac l.95-99"
+  },
+  {
+   "machine": "mac",
+   "model": "ds41",
+   "metric": "decode",
+   "ctx": "8K",
+   "v1": 62.0,
+   "source": "kyojin-mac l.95-99"
+  },
+  {
+   "machine": "mac",
+   "model": "ds41",
+   "metric": "decode",
+   "ctx": "983K",
+   "v1": 49.0,
+   "source": "kyojin-mac l.95-99"
+  },
+  {
+   "machine": "mac",
+   "model": "ds41",
+   "metric": "prefill",
+   "ctx": "128K",
+   "v1": 2768.0,
+   "source": "kyojin-mac l.94-98"
+  },
+  {
+   "machine": "mac",
+   "model": "ds41",
+   "metric": "prefill",
+   "ctx": "8K",
+   "v1": 3001.0,
+   "source": "kyojin-mac l.94-98"
+  },
+  {
+   "machine": "mac",
+   "model": "ds41",
+   "metric": "prefill",
+   "ctx": "983K",
+   "v1": 2291.0,
+   "source": "kyojin-mac l.94-98"
+  },
+  {
+   "machine": "mac",
+   "model": "ds41",
+   "metric": "users_decode_4u",
+   "ctx": "8K",
+   "v1": 112.0,
+   "source": "kyojin-mac README speed table"
+  },
+  {
+   "machine": "mac",
+   "model": "hy4",
+   "metric": "spec_decode",
+   "ctx": "16K",
+   "v1": 64.1,
+   "source": "kyojin-mac \"New in 1.10.3\" table"
+  },
+  {
+   "machine": "mac",
+   "model": "hy4",
+   "metric": "spec_decode",
+   "ctx": "32K",
+   "v1": 62.5,
+   "source": "kyojin-mac \"New in 1.10.3\" table"
+  },
+  {
+   "machine": "mac",
+   "model": "hy4",
+   "metric": "spec_decode",
+   "ctx": "4K",
+   "v1": 61.3,
+   "source": "kyojin-mac \"New in 1.10.3\" table"
+  },
+  {
+   "machine": "mac",
+   "model": "hy4",
+   "metric": "spec_decode",
+   "ctx": "64K",
+   "v1": 62.9,
+   "source": "kyojin-mac \"New in 1.10.3\" table"
+  },
+  {
+   "machine": "mac",
+   "model": "q27",
+   "metric": "decode",
+   "ctx": "8K",
+   "v1": 43.0,
+   "source": "kyojin-mac README speed table"
+  },
+  {
+   "machine": "mac",
+   "model": "q27",
+   "metric": "prefill",
+   "ctx": "8K",
+   "v1": 1630.0,
+   "source": "kyojin-mac README speed table"
+  },
+  {
+   "machine": "mac",
+   "model": "q35",
+   "metric": "decode",
+   "ctx": "1K",
+   "v1": 185.0,
+   "source": "kyojin-mac README speed table"
+  },
+  {
+   "machine": "mac",
+   "model": "q35",
+   "metric": "decode",
+   "ctx": "8K",
+   "v1": 175.0,
+   "source": "kyojin-mac README speed table"
+  },
+  {
+   "machine": "mac",
+   "model": "q35",
+   "metric": "prefill",
+   "ctx": "32K",
+   "v1": 6304.0,
+   "source": "kyojin-mac README speed table"
+  },
+  {
+   "machine": "mac",
+   "model": "q35",
+   "metric": "prefill",
+   "ctx": "8K",
+   "v1": 7000.0,
+   "source": "kyojin-mac README speed table"
+  },
+  {
+   "machine": "rtx",
+   "model": "q27",
+   "metric": "decode",
+   "ctx": "1K",
+   "v1": 68.14,
+   "source": "V1_TARGETS.md RTX 3090 rows 'Q27 SAME-HARNESS V1 today' (q27ab2.out, max of 3 V1 runs) and '4 users @8K' (v1uw.out / q27ab / q27ab2)"
+  },
+  {
+   "machine": "rtx",
+   "model": "q27",
+   "metric": "decode",
+   "ctx": "32K",
+   "v1": 60.78,
+   "source": "V1_TARGETS.md RTX 3090 rows 'Q27 SAME-HARNESS V1 today' (q27ab2.out, max of 3 V1 runs) and '4 users @8K' (v1uw.out / q27ab / q27ab2)"
+  },
+  {
+   "machine": "rtx",
+   "model": "q27",
+   "metric": "decode",
+   "ctx": "8K",
+   "v1": 57.7,
+   "source": "V1_TARGETS.md RTX 3090 rows 'Q27 SAME-HARNESS V1 today' (q27ab2.out, max of 3 V1 runs) and '4 users @8K' (v1uw.out / q27ab / q27ab2)"
+  },
+  {
+   "machine": "rtx",
+   "model": "q27",
+   "metric": "prefill",
+   "ctx": "32K",
+   "v1": 1597.0,
+   "source": "V1_TARGETS.md RTX 3090 rows 'Q27 SAME-HARNESS V1 today' (q27ab2.out, max of 3 V1 runs) and '4 users @8K' (v1uw.out / q27ab / q27ab2)"
+  },
+  {
+   "machine": "rtx",
+   "model": "q27",
+   "metric": "prefill",
+   "ctx": "8K",
+   "v1": 1791.0,
+   "source": "V1_TARGETS.md RTX 3090 rows 'Q27 SAME-HARNESS V1 today' (q27ab2.out, max of 3 V1 runs) and '4 users @8K' (v1uw.out / q27ab / q27ab2)"
+  },
+  {
+   "machine": "rtx",
+   "model": "q27",
+   "metric": "spec_code",
+   "ctx": "1K",
+   "v1": 130.67,
+   "source": "V1_TARGETS.md RTX 3090 rows 'Q27 SAME-HARNESS V1 today' (q27ab2.out, max of 3 V1 runs) and '4 users @8K' (v1uw.out / q27ab / q27ab2)"
+  },
+  {
+   "machine": "rtx",
+   "model": "q27",
+   "metric": "spec_code",
+   "ctx": "32K",
+   "v1": 102.39,
+   "source": "V1_TARGETS.md RTX 3090 rows 'Q27 SAME-HARNESS V1 today' (q27ab2.out, max of 3 V1 runs) and '4 users @8K' (v1uw.out / q27ab / q27ab2)"
+  },
+  {
+   "machine": "rtx",
+   "model": "q27",
+   "metric": "spec_code",
+   "ctx": "8K",
+   "v1": 130.54,
+   "source": "V1_TARGETS.md RTX 3090 rows 'Q27 SAME-HARNESS V1 today' (q27ab2.out, max of 3 V1 runs) and '4 users @8K' (v1uw.out / q27ab / q27ab2)"
+  },
+  {
+   "machine": "rtx",
+   "model": "q27",
+   "metric": "spec_prose",
+   "ctx": "1K",
+   "v1": 108.56,
+   "source": "V1_TARGETS.md RTX 3090 rows 'Q27 SAME-HARNESS V1 today' (q27ab2.out, max of 3 V1 runs) and '4 users @8K' (v1uw.out / q27ab / q27ab2)"
+  },
+  {
+   "machine": "rtx",
+   "model": "q27",
+   "metric": "spec_prose",
+   "ctx": "32K",
+   "v1": 107.27,
+   "source": "V1_TARGETS.md RTX 3090 rows 'Q27 SAME-HARNESS V1 today' (q27ab2.out, max of 3 V1 runs) and '4 users @8K' (v1uw.out / q27ab / q27ab2)"
+  },
+  {
+   "machine": "rtx",
+   "model": "q27",
+   "metric": "spec_prose",
+   "ctx": "8K",
+   "v1": 115.3,
+   "source": "V1_TARGETS.md RTX 3090 rows 'Q27 SAME-HARNESS V1 today' (q27ab2.out, max of 3 V1 runs) and '4 users @8K' (v1uw.out / q27ab / q27ab2)"
+  },
+  {
+   "machine": "rtx",
+   "model": "q27",
+   "metric": "users_4u",
+   "ctx": "8K",
+   "v1": 102.55,
+   "source": "V1_TARGETS.md RTX 3090 rows 'Q27 SAME-HARNESS V1 today' (q27ab2.out, max of 3 V1 runs) and '4 users @8K' (v1uw.out / q27ab / q27ab2)"
+  },
+  {
+   "machine": "strix",
+   "model": "flashnext",
+   "metric": "decode",
+   "ctx": "128K",
+   "v1": 48.3,
+   "source": "benchmarks.md l.40"
+  },
+  {
+   "machine": "strix",
+   "model": "flashnext",
+   "metric": "decode",
+   "ctx": "256K",
+   "v1": 46.5,
+   "source": "benchmarks.md l.40"
+  },
+  {
+   "machine": "strix",
+   "model": "flashnext",
+   "metric": "decode",
+   "ctx": "32K",
+   "v1": 46.1,
+   "source": "benchmarks.md l.40"
+  },
+  {
+   "machine": "strix",
+   "model": "flashnext",
+   "metric": "decode",
+   "ctx": "64K",
+   "v1": 50.9,
+   "source": "benchmarks.md l.40"
+  },
+  {
+   "machine": "strix",
+   "model": "flashnext",
+   "metric": "decode",
+   "ctx": "8K",
+   "v1": 53.2,
+   "source": "benchmarks.md l.40"
+  },
+  {
+   "machine": "strix",
+   "model": "flashnext",
+   "metric": "prefill",
+   "ctx": "128K",
+   "v1": 1502.0,
+   "source": "benchmarks.md l.22"
+  },
+  {
+   "machine": "strix",
+   "model": "flashnext",
+   "metric": "prefill",
+   "ctx": "256K",
+   "v1": 1459.0,
+   "source": "benchmarks.md l.22"
+  },
+  {
+   "machine": "strix",
+   "model": "flashnext",
+   "metric": "prefill",
+   "ctx": "32K",
+   "v1": 1556.0,
+   "source": "benchmarks.md l.22"
+  },
+  {
+   "machine": "strix",
+   "model": "flashnext",
+   "metric": "prefill",
+   "ctx": "64K",
+   "v1": 1507.0,
+   "source": "benchmarks.md l.22"
+  },
+  {
+   "machine": "strix",
+   "model": "flashnext",
+   "metric": "prefill",
+   "ctx": "8K",
+   "v1": 1576.0,
+   "source": "benchmarks.md l.22"
+  },
+  {
+   "machine": "strix",
+   "model": "flashnext",
+   "metric": "spec_chat",
+   "ctx": "-",
+   "v1": 52.8,
+   "source": "benchmarks.md l.22"
+  },
+  {
+   "machine": "strix",
+   "model": "flashnext",
+   "metric": "spec_code",
+   "ctx": "-",
+   "v1": 73.2,
+   "source": "benchmarks.md l.22"
+  },
+  {
+   "machine": "strix",
+   "model": "flashnext",
+   "metric": "spec_prose",
+   "ctx": "-",
+   "v1": 47.5,
+   "source": "benchmarks.md l.22"
+  },
+  {
+   "machine": "strix",
+   "model": "glm",
+   "metric": "decode",
+   "ctx": "128K",
+   "v1": 32.4,
+   "source": "benchmarks.md l.41"
+  },
+  {
+   "machine": "strix",
+   "model": "glm",
+   "metric": "decode",
+   "ctx": "256K",
+   "v1": 32.4,
+   "source": "benchmarks.md l.41"
+  },
+  {
+   "machine": "strix",
+   "model": "glm",
+   "metric": "decode",
+   "ctx": "32K",
+   "v1": 32.2,
+   "source": "benchmarks.md l.41"
+  },
+  {
+   "machine": "strix",
+   "model": "glm",
+   "metric": "decode",
+   "ctx": "500K",
+   "v1": 32.8,
+   "source": "benchmarks.md l.41"
+  },
+  {
+   "machine": "strix",
+   "model": "glm",
+   "metric": "decode",
+   "ctx": "64K",
+   "v1": 32.2,
+   "source": "benchmarks.md l.41"
+  },
+  {
+   "machine": "strix",
+   "model": "glm",
+   "metric": "decode",
+   "ctx": "8K",
+   "v1": 32.3,
+   "source": "benchmarks.md l.41"
+  },
+  {
+   "machine": "strix",
+   "model": "glm",
+   "metric": "prefill",
+   "ctx": "128K",
+   "v1": 584.0,
+   "source": "benchmarks.md l.23"
+  },
+  {
+   "machine": "strix",
+   "model": "glm",
+   "metric": "prefill",
+   "ctx": "256K",
+   "v1": 576.0,
+   "source": "benchmarks.md l.23"
+  },
+  {
+   "machine": "strix",
+   "model": "glm",
+   "metric": "prefill",
+   "ctx": "32K",
+   "v1": 609.0,
+   "source": "benchmarks.md l.23"
+  },
+  {
+   "machine": "strix",
+   "model": "glm",
+   "metric": "prefill",
+   "ctx": "500K",
+   "v1": 567.0,
+   "source": "benchmarks.md l.23"
+  },
+  {
+   "machine": "strix",
+   "model": "glm",
+   "metric": "prefill",
+   "ctx": "64K",
+   "v1": 600.0,
+   "source": "benchmarks.md l.23"
+  },
+  {
+   "machine": "strix",
+   "model": "glm",
+   "metric": "prefill",
+   "ctx": "8K",
+   "v1": 633.0,
+   "source": "benchmarks.md l.23"
+  },
+  {
+   "machine": "strix",
+   "model": "glm",
+   "metric": "spec_chat",
+   "ctx": "-",
+   "v1": 30.0,
+   "source": "benchmarks.md l.23"
+  },
+  {
+   "machine": "strix",
+   "model": "glm",
+   "metric": "spec_code",
+   "ctx": "-",
+   "v1": 36.8,
+   "source": "benchmarks.md l.23"
+  },
+  {
+   "machine": "strix",
+   "model": "glm",
+   "metric": "spec_prose",
+   "ctx": "-",
+   "v1": 27.4,
+   "source": "benchmarks.md l.23"
+  },
+  {
+   "machine": "strix",
+   "model": "hy4",
+   "metric": "plain_decode",
+   "ctx": "32K",
+   "v1": 15.3,
+   "source": "README l.60-66"
+  },
+  {
+   "machine": "strix",
+   "model": "hy4",
+   "metric": "plain_decode",
+   "ctx": "4K",
+   "v1": 15.7,
+   "source": "README l.60-66"
+  },
+  {
+   "machine": "strix",
+   "model": "hy4",
+   "metric": "prefill",
+   "ctx": "16K",
+   "v1": 987.0,
+   "source": "README l.60-66"
+  },
+  {
+   "machine": "strix",
+   "model": "hy4",
+   "metric": "prefill",
+   "ctx": "32K",
+   "v1": 982.0,
+   "source": "README l.60-66"
+  },
+  {
+   "machine": "strix",
+   "model": "hy4",
+   "metric": "prefill",
+   "ctx": "4K",
+   "v1": 928.0,
+   "source": "README l.60-66"
+  },
+  {
+   "machine": "strix",
+   "model": "hy4",
+   "metric": "prefill",
+   "ctx": "64K",
+   "v1": 962.0,
+   "source": "README l.60-66"
+  },
+  {
+   "machine": "strix",
+   "model": "hy4",
+   "metric": "spec_chat",
+   "ctx": "12K",
+   "v1": 25.1,
+   "source": "README l.46"
+  },
+  {
+   "machine": "strix",
+   "model": "hy4",
+   "metric": "spec_code",
+   "ctx": "12K",
+   "v1": 29.6,
+   "source": "README l.46"
+  },
+  {
+   "machine": "strix",
+   "model": "hy4",
+   "metric": "spec_decode",
+   "ctx": "16K",
+   "v1": 24.2,
+   "source": "README l.60-66"
+  },
+  {
+   "machine": "strix",
+   "model": "hy4",
+   "metric": "spec_decode",
+   "ctx": "32K",
+   "v1": 21.0,
+   "source": "README l.60-66"
+  },
+  {
+   "machine": "strix",
+   "model": "hy4",
+   "metric": "spec_decode",
+   "ctx": "4K",
+   "v1": 23.3,
+   "source": "README l.60-66"
+  },
+  {
+   "machine": "strix",
+   "model": "hy4",
+   "metric": "spec_decode",
+   "ctx": "64K",
+   "v1": 24.0,
+   "source": "README l.60-66"
+  },
+  {
+   "machine": "strix",
+   "model": "hy4",
+   "metric": "spec_prose",
+   "ctx": "12K",
+   "v1": 26.4,
+   "source": "README l.46"
+  }
+ ],
+ "excluded": [
+  {
+   "machine": "strix",
+   "model": "mimo",
+   "metric": "decode",
+   "ctx": "128K",
+   "v1": 12.9,
+   "source": "benchmarks.md decode-by-context table"
+  },
+  {
+   "machine": "strix",
+   "model": "mimo",
+   "metric": "decode",
+   "ctx": "32K",
+   "v1": 23.4,
+   "source": "benchmarks.md decode-by-context table"
+  },
+  {
+   "machine": "strix",
+   "model": "mimo",
+   "metric": "decode",
+   "ctx": "64K",
+   "v1": 17.4,
+   "source": "benchmarks.md decode-by-context table"
+  },
+  {
+   "machine": "strix",
+   "model": "mimo",
+   "metric": "decode",
+   "ctx": "8K",
+   "v1": 29.8,
+   "source": "benchmarks.md decode-by-context table"
+  },
+  {
+   "machine": "strix",
+   "model": "mimo",
+   "metric": "prefill",
+   "ctx": "128K",
+   "v1": 458.0,
+   "source": "benchmarks.md prefill table"
+  },
+  {
+   "machine": "strix",
+   "model": "mimo",
+   "metric": "prefill",
+   "ctx": "32K",
+   "v1": 702.0,
+   "source": "benchmarks.md prefill table"
+  },
+  {
+   "machine": "strix",
+   "model": "mimo",
+   "metric": "prefill",
+   "ctx": "64K",
+   "v1": 599.0,
+   "source": "benchmarks.md prefill table"
+  },
+  {
+   "machine": "strix",
+   "model": "mimo",
+   "metric": "prefill",
+   "ctx": "8K",
+   "v1": 760.0,
+   "source": "benchmarks.md prefill table"
+  },
+  {
+   "machine": "strix",
+   "model": "mimo",
+   "metric": "spec_chat",
+   "ctx": "-",
+   "v1": 31.2,
+   "source": "benchmarks.md prefill table"
+  },
+  {
+   "machine": "strix",
+   "model": "mimo",
+   "metric": "spec_code",
+   "ctx": "-",
+   "v1": 37.0,
+   "source": "benchmarks.md prefill table"
+  },
+  {
+   "machine": "strix",
+   "model": "mimo",
+   "metric": "spec_prose",
+   "ctx": "-",
+   "v1": 28.9,
+   "source": "benchmarks.md prefill table"
+  }
+ ]
+}

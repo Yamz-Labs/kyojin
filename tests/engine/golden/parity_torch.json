@@ -1,0 +1,1569 @@
+{
+ "engine": "torch",
+ "reps": 4,
+ "scenarios": {
+  "cancel": {
+   "values": {
+    "cancel/after/cached": 0,
+    "cancel/after/rank": 1,
+    "cancel/after/reason": "length",
+    "cancel/after/tokens": [
+     71,
+     65,
+     68,
+     65,
+     65,
+     69
+    ],
+    "cancel/cancelled/cached": 0,
+    "cancel/cancelled/rank": 0,
+    "cancel/cancelled/reason": "cancelled",
+    "cancel/cancelled/tokens": [
+     66,
+     66,
+     71
+    ],
+    "cancel/extra.cancelled_early": true,
+    "cancel/ticks": [
+     [
+      "run",
+      20
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      25
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ]
+    ],
+    "cancel/ticks.kinds": [
+     "run"
+    ],
+    "cancel/ticks.max_dec": 0,
+    "cancel/ticks.max_rows": 25,
+    "cancel/ticks.n": 10,
+    "cancel/ticks.rows": 53
+   },
+   "volatile": []
+  },
+  "conc4": {
+   "values": {
+    "conc4/extra.cached_sorted.u0": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "conc4/ticks.kinds": [
+     "dec",
+     "mix",
+     "run"
+    ],
+    "conc4/ticks.n": 74,
+    "conc4/u0/rank": 0,
+    "conc4/u0/reason": "length",
+    "conc4/u0/tokens": [
+     68,
+     69,
+     69,
+     70,
+     71,
+     66,
+     69,
+     67,
+     68,
+     67
+    ],
+    "conc4/u1/rank": 1,
+    "conc4/u1/reason": "length",
+    "conc4/u1/tokens": [
+     65,
+     67,
+     71,
+     70,
+     66,
+     68,
+     66,
+     66,
+     71,
+     69,
+     65,
+     66,
+     70
+    ],
+    "conc4/u2/rank": 2,
+    "conc4/u2/reason": "length",
+    "conc4/u2/tokens": [
+     69,
+     65,
+     66,
+     70,
+     68,
+     70,
+     70,
+     65,
+     67,
+     71,
+     70,
+     66,
+     68,
+     66,
+     66,
+     71
+    ],
+    "conc4/u3/rank": 3,
+    "conc4/u3/reason": "length",
+    "conc4/u3/tokens": [
+     66,
+     70,
+     68,
+     70,
+     70,
+     65,
+     67,
+     71,
+     70,
+     66,
+     68,
+     66,
+     66,
+     71,
+     69,
+     65,
+     66,
+     70,
+     68
+    ]
+   },
+   "volatile": [
+    "conc4/ticks",
+    "conc4/ticks.rows",
+    "conc4/ticks.max_dec",
+    "conc4/ticks.max_rows"
+   ]
+  },
+  "conc8": {
+   "values": {
+    "conc8/extra.cached_sorted.u0": [
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0
+    ],
+    "conc8/ticks.kinds": [
+     "dec",
+     "mix",
+     "run"
+    ],
+    "conc8/u0/rank": 0,
+    "conc8/u0/reason": "length",
+    "conc8/u0/tokens": [
+     68,
+     69,
+     69,
+     70,
+     71,
+     66,
+     69,
+     67,
+     68,
+     67
+    ],
+    "conc8/u1/rank": 1,
+    "conc8/u1/reason": "length",
+    "conc8/u1/tokens": [
+     65,
+     67,
+     71,
+     70,
+     66,
+     68,
+     66,
+     66,
+     71,
+     69,
+     65,
+     66,
+     70
+    ],
+    "conc8/u2/rank": 2,
+    "conc8/u2/reason": "length",
+    "conc8/u2/tokens": [
+     69,
+     65,
+     66,
+     70,
+     68,
+     70,
+     70,
+     65,
+     67,
+     71,
+     70,
+     66,
+     68,
+     66,
+     66,
+     71
+    ],
+    "conc8/u3/rank": 3,
+    "conc8/u3/reason": "length",
+    "conc8/u3/tokens": [
+     66,
+     70,
+     68,
+     70,
+     70,
+     65,
+     67,
+     71,
+     70,
+     66,
+     68,
+     66,
+     66,
+     71,
+     69,
+     65,
+     66,
+     70,
+     68
+    ],
+    "conc8/u4/rank": 4,
+    "conc8/u4/reason": "length",
+    "conc8/u4/tokens": [
+     70,
+     68,
+     70,
+     70,
+     65,
+     67,
+     71,
+     70,
+     66,
+     68,
+     66,
+     66,
+     71,
+     69,
+     65,
+     66,
+     70,
+     68,
+     70,
+     70,
+     65,
+     67
+    ],
+    "conc8/u5/rank": 5,
+    "conc8/u5/reason": "length",
+    "conc8/u5/tokens": [
+     67,
+     66,
+     65,
+     70,
+     67,
+     69,
+     68,
+     69,
+     69,
+     70,
+     71,
+     66,
+     69,
+     67,
+     68,
+     67,
+     67,
+     66,
+     65,
+     70,
+     67,
+     69,
+     68,
+     69,
+     69
+    ],
+    "conc8/u6/rank": 6,
+    "conc8/u6/reason": "length",
+    "conc8/u6/tokens": [
+     71,
+     71,
+     67,
+     70,
+     69,
+     71,
+     65,
+     68,
+     65,
+     65,
+     69,
+     66,
+     67,
+     65,
+     71,
+     68,
+     71,
+     71,
+     67,
+     70,
+     69,
+     71,
+     65,
+     68,
+     65,
+     65,
+     69,
+     66
+    ],
+    "conc8/u7/rank": 7,
+    "conc8/u7/reason": "length",
+    "conc8/u7/tokens": [
+     68,
+     69,
+     69,
+     70,
+     71,
+     66,
+     69,
+     67,
+     68,
+     67,
+     67,
+     66,
+     65,
+     70,
+     67,
+     69,
+     68,
+     69,
+     69,
+     70,
+     71,
+     66,
+     69,
+     67,
+     68,
+     67,
+     67,
+     66,
+     65,
+     70,
+     67
+    ]
+   },
+   "volatile": [
+    "conc8/ticks",
+    "conc8/ticks.n",
+    "conc8/ticks.rows",
+    "conc8/ticks.max_dec",
+    "conc8/ticks.max_rows"
+   ]
+  },
+  "evict": {
+   "values": {
+    "evict/p0/cached": 0,
+    "evict/p0/rank": 0,
+    "evict/p0/reason": "length",
+    "evict/p0/tokens": [
+     68,
+     71,
+     71,
+     67
+    ],
+    "evict/p0_again/cached": 0,
+    "evict/p0_again/rank": 6,
+    "evict/p0_again/reason": "length",
+    "evict/p0_again/tokens": [
+     68,
+     71,
+     71,
+     67
+    ],
+    "evict/p1/cached": 0,
+    "evict/p1/rank": 1,
+    "evict/p1/reason": "length",
+    "evict/p1/tokens": [
+     68,
+     71,
+     71,
+     67
+    ],
+    "evict/p2/cached": 0,
+    "evict/p2/rank": 2,
+    "evict/p2/reason": "length",
+    "evict/p2/tokens": [
+     68,
+     71,
+     71,
+     67
+    ],
+    "evict/p3/cached": 0,
+    "evict/p3/rank": 3,
+    "evict/p3/reason": "length",
+    "evict/p3/tokens": [
+     68,
+     71,
+     71,
+     67
+    ],
+    "evict/p4/cached": 0,
+    "evict/p4/rank": 4,
+    "evict/p4/reason": "length",
+    "evict/p4/tokens": [
+     68,
+     71,
+     71,
+     67
+    ],
+    "evict/p5/cached": 0,
+    "evict/p5/rank": 5,
+    "evict/p5/reason": "length",
+    "evict/p5/tokens": [
+     68,
+     71,
+     71,
+     67
+    ],
+    "evict/p5_again/cached": 200,
+    "evict/p5_again/rank": 7,
+    "evict/p5_again/reason": "length",
+    "evict/p5_again/tokens": [
+     68,
+     71,
+     71,
+     67
+    ],
+    "evict/ticks": [
+     [
+      "run",
+      200
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      201
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      201
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      201
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      201
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      201
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      201
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ]
+    ],
+    "evict/ticks.kinds": [
+     "run"
+    ],
+    "evict/ticks.max_dec": 0,
+    "evict/ticks.max_rows": 201,
+    "evict/ticks.n": 33,
+    "evict/ticks.rows": 1432
+   },
+   "volatile": []
+  },
+  "fail_recover": {
+   "values": {
+    "fail_recover/bad/cached": 0,
+    "fail_recover/bad/rank": 1,
+    "fail_recover/bad/reason": "memory",
+    "fail_recover/bad/tokens": [],
+    "fail_recover/extra.failed": "memory",
+    "fail_recover/ok1/cached": 0,
+    "fail_recover/ok1/rank": 0,
+    "fail_recover/ok1/reason": "length",
+    "fail_recover/ok1/tokens": [
+     65,
+     70,
+     67,
+     69,
+     68,
+     69
+    ],
+    "fail_recover/ok2/cached": 0,
+    "fail_recover/ok2/rank": 2,
+    "fail_recover/ok2/reason": "length",
+    "fail_recover/ok2/tokens": [
+     65,
+     70,
+     67,
+     69,
+     68,
+     69
+    ],
+    "fail_recover/ok3/cached": 0,
+    "fail_recover/ok3/rank": 3,
+    "fail_recover/ok3/reason": "length",
+    "fail_recover/ok3/tokens": [
+     65,
+     70,
+     67,
+     69,
+     68,
+     69
+    ],
+    "fail_recover/ticks": [
+     [
+      "run",
+      30
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      31
+     ],
+     [
+      "run",
+      30
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      31
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ]
+    ],
+    "fail_recover/ticks.kinds": [
+     "run"
+    ],
+    "fail_recover/ticks.max_dec": 0,
+    "fail_recover/ticks.max_rows": 31,
+    "fail_recover/ticks.n": 19,
+    "fail_recover/ticks.rows": 137
+   },
+   "volatile": []
+  },
+  "fork4": {
+   "values": {
+    "fork4/f0/rank": 1,
+    "fork4/f0/reason": "length",
+    "fork4/f0/tokens": [
+     66,
+     69,
+     67,
+     68,
+     67,
+     67
+    ],
+    "fork4/f1/rank": 2,
+    "fork4/f1/reason": "length",
+    "fork4/f1/tokens": [
+     68,
+     65,
+     65,
+     69,
+     66,
+     67
+    ],
+    "fork4/f2/rank": 3,
+    "fork4/f2/reason": "length",
+    "fork4/f2/tokens": [
+     70,
+     68,
+     70,
+     70,
+     65,
+     67
+    ],
+    "fork4/f3/rank": 4,
+    "fork4/f3/reason": "length",
+    "fork4/f3/tokens": [
+     65,
+     71,
+     68,
+     71,
+     71,
+     67
+    ],
+    "fork4/ticks.kinds": [
+     "dec",
+     "mix",
+     "run"
+    ],
+    "fork4/ticks.max_rows": 299,
+    "fork4/warm/cached": 0,
+    "fork4/warm/rank": 0,
+    "fork4/warm/reason": "length",
+    "fork4/warm/tokens": [
+     66,
+     68,
+     66,
+     66
+    ]
+   },
+   "volatile": [
+    "fork4/extra.cached_sorted.f0",
+    "fork4/ticks",
+    "fork4/ticks.n",
+    "fork4/ticks.rows",
+    "fork4/ticks.max_dec"
+   ]
+  },
+  "grow": {
+   "values": {
+    "grow/g0/cached": 0,
+    "grow/g0/rank": 0,
+    "grow/g0/reason": "length",
+    "grow/g0/tokens": [
+     65,
+     68,
+     65,
+     65,
+     69
+    ],
+    "grow/g1/cached": 150,
+    "grow/g1/rank": 1,
+    "grow/g1/reason": "length",
+    "grow/g1/tokens": [
+     67,
+     66,
+     65,
+     70,
+     67
+    ],
+    "grow/g2/cached": 250,
+    "grow/g2/rank": 2,
+    "grow/g2/reason": "length",
+    "grow/g2/tokens": [
+     65,
+     70,
+     67,
+     69,
+     68
+    ],
+    "grow/g_again/cached": 349,
+    "grow/g_again/rank": 3,
+    "grow/g_again/reason": "length",
+    "grow/g_again/tokens": [
+     65,
+     70,
+     67,
+     69,
+     68
+    ],
+    "grow/ticks": [
+     [
+      "run",
+      149
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      100
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      100
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ]
+    ],
+    "grow/ticks.kinds": [
+     "run"
+    ],
+    "grow/ticks.max_dec": 0,
+    "grow/ticks.max_rows": 149,
+    "grow/ticks.n": 21,
+    "grow/ticks.rows": 367
+   },
+   "volatile": []
+  },
+  "overflow": {
+   "values": {
+    "overflow/after/cached": 0,
+    "overflow/after/rank": 0,
+    "overflow/after/reason": "length",
+    "overflow/after/tokens": [
+     65,
+     70,
+     67,
+     69,
+     68,
+     69
+    ],
+    "overflow/extra.raised": "ValueError",
+    "overflow/near_full/cached": 0,
+    "overflow/near_full/rank": 1,
+    "overflow/near_full/reason": "length",
+    "overflow/near_full/tokens": [
+     69,
+     70
+    ],
+    "overflow/ticks": [
+     [
+      "run",
+      30
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      509
+     ],
+     [
+      "run",
+      1
+     ]
+    ],
+    "overflow/ticks.kinds": [
+     "run"
+    ],
+    "overflow/ticks.max_dec": 0,
+    "overflow/ticks.max_rows": 509,
+    "overflow/ticks.n": 8,
+    "overflow/ticks.rows": 545
+   },
+   "volatile": []
+  },
+  "solo": {
+   "values": {
+    "solo/a/cached": 0,
+    "solo/a/rank": 0,
+    "solo/a/reason": "length",
+    "solo/a/tokens": [
+     65,
+     70,
+     67,
+     69,
+     68,
+     69,
+     69,
+     70,
+     71,
+     66,
+     69,
+     67,
+     68,
+     67,
+     67,
+     66,
+     65,
+     70,
+     67,
+     69,
+     68,
+     69,
+     69,
+     70
+    ],
+    "solo/ticks": [
+     [
+      "run",
+      30
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ]
+    ],
+    "solo/ticks.kinds": [
+     "run"
+    ],
+    "solo/ticks.max_dec": 0,
+    "solo/ticks.max_rows": 30,
+    "solo/ticks.n": 24,
+    "solo/ticks.rows": 53
+   },
+   "volatile": []
+  },
+  "spec_off": {
+   "values": {
+    "spec_off/extra.cached_sorted.s0": [
+     0,
+     0
+    ],
+    "spec_off/extra.solo_after": [
+     71,
+     66,
+     69,
+     67,
+     68,
+     67,
+     67,
+     66,
+     65,
+     70,
+     67,
+     69
+    ],
+    "spec_off/s0/rank": 0,
+    "spec_off/s0/reason": "length",
+    "spec_off/s0/tokens": [
+     71,
+     66,
+     69,
+     67,
+     68,
+     67,
+     67,
+     66,
+     65,
+     70,
+     67,
+     69,
+     68,
+     69,
+     69,
+     70,
+     71,
+     66,
+     69,
+     67,
+     68,
+     67,
+     67,
+     66
+    ],
+    "spec_off/s1/rank": 1,
+    "spec_off/s1/reason": "length",
+    "spec_off/s1/tokens": [
+     68,
+     68,
+     68,
+     68,
+     68,
+     68,
+     68,
+     68,
+     68,
+     68,
+     68,
+     68,
+     68,
+     68,
+     68,
+     68,
+     68,
+     68,
+     68,
+     68,
+     68,
+     68,
+     68,
+     68
+    ],
+    "spec_off/ticks": [
+     [
+      "run",
+      48
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      31
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      48
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ],
+     [
+      "run",
+      1
+     ]
+    ],
+    "spec_off/ticks.kinds": [
+     "run"
+    ],
+    "spec_off/ticks.max_dec": 0,
+    "spec_off/ticks.max_rows": 48,
+    "spec_off/ticks.n": 60,
+    "spec_off/ticks.rows": 184
+   },
+   "volatile": []
+  },
+  "spec_on": {
+   "values": {
+    "spec_on/extra.cached_sorted.s0": [
+     0,
+     0
+    ],
+    "spec_on/extra.solo_after": [
+     71,
+     66,
+     69,
+     67,
+     68,
+     67,
+     67,
+     66,
+     65,
+     70,
+     67,
+     69
+    ],
+    "spec_on/s0/rank": 0,
+    "spec_on/s0/reason": "length",
+    "spec_on/s0/tokens": [
+     71,
+     66,
+     69,
+     67,
+     68,
+     67,
+     67,
+     66,
+     65,
+     70,
+     67,
+     69,
+     68,
+     69,
+     69,
+     70,
+     71,
+     66,
+     69,
+     67,
+     68,
+     67,
+     67,
+     66
+    ],
+    "spec_on/s1/rank": 1,
+    "spec_on/s1/reason": "length",
+    "spec_on/s1/tokens": [
+     68,
+     68,
+     68,
+     68,
+     68,
+     68,
+     68,
+     68,
+     68,
+     68,
+     68,
+     68,
+     68,
+     68,
+     68,
+     68,
+     68,
+     68,
+     68,
+     68,
+     68,
+     68,
+     68,
+     68
+    ],
+    "spec_on/ticks.kinds": [
+     "run"
+    ],
+    "spec_on/ticks.max_dec": 0,
+    "spec_on/ticks.max_rows": 48,
+    "spec_on/ticks.rows": 186
+   },
+   "volatile": [
+    "spec_on/ticks",
+    "spec_on/ticks.n"
+   ]
+  }
+ },
+ "sha": "db9413a48"
+}

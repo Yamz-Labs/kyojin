@@ -1,61 +1,58 @@
 name: Bug report
-description: Something does not build, load, serve or run correctly
+description: Something does not install, load, serve or run correctly
 labels: ["bug"]
 body:
-  - type: textarea
-    id: hardware
+  - type: input
+    id: machine
     attributes:
-      label: Hardware
-      description: CPU / APU, GPU, RAM size, BIOS memory split if you changed it.
-      placeholder: "Ryzen AI Max+ 395, Radeon 8060S (gfx1151), 128 GB"
+      label: Machine
+      description: Chip or GPU, memory size, operating system, and on Linux the kernel (`uname -r`) and driver.
+      placeholder: "Strix Halo (gfx1151), 128 GB, Ubuntu 24.04, kernel 6.x"
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How you installed Kyojin
+      options:
+        - install.sh
+        - Docker
+        - From source
     validations:
       required: true
   - type: input
-    id: kernel
+    id: engine
     attributes:
-      label: Linux distribution and kernel
-      description: Output of `uname -r` and the distribution name.
-    validations:
-      required: true
-  - type: input
-    id: rocm
-    attributes:
-      label: ROCm and PyTorch versions
-      description: Output of `bash tools/strix_halo/env.sh --check`, or `rocm-sdk version` and `python -c "import torch; print(torch.__version__)"`.
-    validations:
-      required: true
-  - type: input
-    id: version
-    attributes:
-      label: Kyojin version
-      description: Release tag or commit (`git rev-parse --short HEAD`).
+      label: Engine line
+      description: The `engine=kyojin_core ...` line the server prints when it starts. If it does not start, the release or commit you installed.
+      placeholder: "engine=kyojin_core <commit> backend=cuda native=true"
     validations:
       required: true
   - type: input
     id: model
     attributes:
       label: Model
-      description: Model pack and size.
-      placeholder: "yamz-labs/GLM-5.3-Flash-EXL3-Yamz"
+      description: Hugging Face repository or file, and its format (EXL3, GGUF, NVFP4, MXFP4, FP8).
   - type: textarea
     id: command
     attributes:
       label: Command
-      description: The exact command you ran, with all flags and environment variables.
+      description: The exact command you ran (`kyojin launch ...` or `python -m kyojin_core.server ...`), with flags and `KYOJIN_` variables.
       render: shell
     validations:
       required: true
   - type: textarea
-    id: expected
+    id: steps
     attributes:
       label: What happened and what you expected
+      description: If it is about a reply, give the client (Claude Code, opencode, curl ...) and a request that shows it.
     validations:
       required: true
   - type: textarea
     id: log
     attributes:
       label: Log
-      description: The server or build log, from the start through the error. Remove anything private.
+      description: The server, install or build log, from the start through the error. Remove anything private.
       render: text
     validations:
       required: true

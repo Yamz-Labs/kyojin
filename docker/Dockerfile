@@ -1,29 +1,30 @@
 # syntax=docker/dockerfile:1
-# Kyojin server image for AMD Strix Halo (gfx1151). Works with docker and podman.
-#   docker build -f docker/Dockerfile -t kyojin-qwen .                       # default model: qwen
-#   docker build -f docker/Dockerfile --build-arg MODEL=glm  -t kyojin-glm .  # same layers, other baked defaults
-#   docker build -f docker/Dockerfile --build-arg MODEL=mimo -t kyojin-mimo .
-# Follows the README Quickstart: ROCm torch + rocm-sdk-devel from AMD's gfx1151 index, requirements.txt,
-# `rocm-sdk init`, tools/strix_halo/env.sh, build.sh. The models are NOT in the image: mount them.
+# Plain Dockerfile syntax (no RUN --mount): builds with BuildKit, the legacy builder and podman alike.
+# Kyojin V2 server image for AMD Strix Halo (gfx1151). Works with docker and podman. The models are NOT in the image: mount them.
+#   docker build -f docker/Dockerfile -t kyojin .
+#   docker run --device /dev/kfd --device /dev/dri --group-add video -v ./glm-pack:/models -p 127.0.0.1:8080:8080 kyojin -c 131072
+# With the disk KV tier (prefix checkpoints that survive a restart), give the stop time to write them (docker's default kills after 10 s):
+#   docker run --stop-timeout 120 --device /dev/kfd --device /dev/dri --group-add video -v ./glm-pack:/models -v ./kv:/kv -p 127.0.0.1:8080:8080 kyojin --kv-disk /kv
+# Arguments after the image name are appended to `python -m kyojin_core.server --model /models --device cuda --host 0.0.0.0 --port 8080`
+# (torch-ROCm reports itself as "cuda": --device rocm would silently take the generic loader; a later flag wins, so `--port 9000` or `--slots 4` work as is).
 #
-# Layering (single stage, heaviest first so upgrades stay small):
-#   A: OS + venv + pinned torch/rocm-sdk-devel + requirements.txt + `rocm-sdk init` + SDK prune.
-#      Depends only on requirements.txt and the TORCH_/ROCM_ ARGs below. Python-source edits never touch it.
-#   B: native extension only (setup.py/build.sh/pyproject.toml, exllamav3_ext sources, the two files
-#      setup.py loads by path, build scripts). Rebuilds (~10 min) only when native sources change.
-#   C: the rest of the tree (python, tools, docker/). Python-only releases change only this layer (MBs).
-#   MODEL stays last: qwen/glm/mimo share every other layer.
+# Layers, heaviest first so upgrades stay small:
+#   A: OS + venv + pinned ROCm torch / rocm-sdk-devel + the Python dependencies. Python-source edits never touch it.
+#   B: the native extension (kyojin_core/ext only). Rebuilds only when the extension sources change.
+#   C: the rest of the tree. Python-only releases change only this layer.
 
 FROM ubuntu:24.04
 SHELL ["/bin/bash", "-c"]
 ENV DEBIAN_FRONTEND=noninteractive PYTHONUNBUFFERED=1
-# Pinned nightly versions (same set as the tested 1.5 images): bump deliberately, then re-verify
-# `docker run --rm --entrypoint python IMG -c "import torch, exllamav3_ext"`.
+# Pinned nightly versions (the tested 1.x set): bump deliberately, then re-verify `docker run --rm --entrypoint python IMG -c "import torch"`.
 ARG TORCH_VERSION=2.12.0a0+rocm7.13.0a20260411
 ARG ROCM_SDK_VERSION=7.14.0a20260612
 ARG ROCM_INDEX_URL=https://rocm.nightlies.amd.com/v2/gfx1151/
-# Single stage on purpose: a second stage would copy the ~14 GB tree again and double the disk peak.
-# g++, libc6-dev, python3-dev stay: the servers compile a few HIP kernels (hipcc) and Triton kernels at start.
+ARG GPU_ARCH=gfx1151
+# Offload targets of the native extension (";"-separated, one fat binary). The torch wheel above is built for GPU_ARCH only: an RDNA4 image
+# takes the gfx120X index (ROCM_INDEX_URL=https://rocm.nightlies.amd.com/v2/gfx120X-all/, GPU_ARCH=gfx1201) and its matching TORCH_VERSION.
+ARG EXT_ARCHS=${GPU_ARCH}
+# g++, libc6-dev, python3-dev stay: the ROCm kernels are JIT-compiled (clang++) on first use and Triton compiles at start.
 RUN apt-get update && apt-get install -y --no-install-recommends \
         python3 python3-venv python3-dev gcc g++ libc6-dev make git ca-certificates \
         libnuma1 libatomic1 libgomp1 libdrm2 libdrm-amdgpu1 libelf1 curl \
@@ -31,52 +32,40 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 WORKDIR /opt/kyojin
 RUN python3 -m venv .venv
 ENV PATH=/opt/kyojin/.venv/bin:$PATH
-# --- Layer A: heavy dependencies. Only requirements.txt and the version ARGs invalidate it. ---
-# pip downloads live in a BuildKit cache mount, never in an image layer; the unpruned SDK tree is pruned
-# in the same RUN. The SDK (hipcc, headers) stays, pruned of test binaries, profiler data and client samples.
-COPY requirements.txt ./
-RUN --mount=type=cache,target=/root/.cache/pip \
-    pip install --pre "torch==${TORCH_VERSION}" "rocm-sdk-devel==${ROCM_SDK_VERSION}" --index-url "${ROCM_INDEX_URL}" \
-    && pip install -r requirements.txt \
+# --- Layer A: heavy dependencies. Only the version ARGs invalidate it. ---
+RUN pip install --no-cache-dir --pre "torch==${TORCH_VERSION}" "rocm-sdk-devel==${ROCM_SDK_VERSION}" --index-url "${ROCM_INDEX_URL}" \
+    && pip install --no-cache-dir numpy pillow jinja2 "tokenizers>=0.20,<1" pyyaml safetensors huggingface_hub ninja setuptools \
     && rocm-sdk init \
-    && export EXL3_ROCM_SDK=$(rocm-sdk path --root) \
-    && cd "$EXL3_ROCM_SDK" && rm -rf clients share/rocprofiler-sdk share/hipblaslt share/rocdecode share/rocsparse bin/*gtest* bin/*-test bin/*-bench bin/*-gemm-tune bin/*test* \
     && rm -rf /tmp/*
-ENV EXL3_ROCM_SDK=/opt/kyojin/.venv/lib/python3.12/site-packages/_rocm_sdk_devel \
-    EXL3_HIPCC=/opt/kyojin/.venv/lib/python3.12/site-packages/_rocm_sdk_devel/bin/hipcc \
-    EXL3_HSA_LIB=/opt/kyojin/.venv/lib/python3.12/site-packages/_rocm_sdk_devel/lib/libhsa-runtime64.so.1
-# --- Layer B: native extension. Only native sources and build scripts invalidate it. ---
-# setup.py loads exllamav3/exllamav3_ext/build_config.py and exllamav3/util/arch_list.py by file path
-# (no top-level exllamav3 import) and reads the version from exllamav3/version.py; build.sh runs
-# tools/strix_halo/rebuild.sh, which sources tools/strix_halo/env.sh. Nothing else is read at build time.
-COPY setup.py build.sh pyproject.toml ./
-COPY exllamav3/exllamav3_ext/ ./exllamav3/exllamav3_ext/
-COPY exllamav3/version.py ./exllamav3/version.py
-COPY exllamav3/__init__.py ./exllamav3/__init__.py
-COPY exllamav3/util/arch_list.py ./exllamav3/util/arch_list.py
-COPY exllamav3/util/__init__.py ./exllamav3/util/__init__.py
-COPY tools/strix_halo/env.sh tools/strix_halo/rebuild.sh ./tools/strix_halo/
-RUN --mount=type=cache,target=/root/.cache/pip \
-    source tools/strix_halo/env.sh \
-    && ./build.sh \
-    && python -c "import torch, exllamav3_ext" \
-    && rm -rf build .rebuild.* .sdk-deps /tmp/*
-# --- Layer B2: Composable Kernel prefill attention (EXL3_PF_CK=auto, ~33 s). Optional: a failed fetch/build leaves no library and the
-# server silently keeps the Triton prefill kernel. Invalidated only by the ck_fmha sources.
-COPY tools/strix_halo/ck_fmha/ ./tools/strix_halo/ck_fmha/
-ENV EXL3_PF_CK_SO=/opt/kyojin/ck-fmha/libckpf.so
-RUN (CK_FETCH=1 EXL3_CK_OUT=$EXL3_PF_CK_SO CK_JOBS=$(nproc) tools/strix_halo/ck_fmha/build.sh \
-        || echo "ck_fmha build skipped: prefill attention stays on Triton")
-# --- Layer C: everything else (python, tools, docker/). Python-only edits land here. ---
+# --- Layer A2: CK FMHA latent attention (libckmla.so, MLA). Pinned composable_kernel, built for gfx1151 with the SDK's amdclang++; only kyojin_core/ext/ck_fmha invalidates it. ---
+# Needs network at build time (git fetch of the pinned commit); the CK sources are removed afterwards. Other GPU_ARCH values skip it: the kernel falls back to Triton.
+ARG CK_PIN=6f44fdf90f69adee742ec3660b95d32963b9bd2d
+ARG CK_JOBS=8
+COPY kyojin_core/ext/ck_fmha/build_mla.sh kyojin_core/ext/ck_fmha/ckmla_shim.cpp ./kyojin_core/ext/ck_fmha/
+RUN if [ "${GPU_ARCH}" = "gfx1151" ]; then \
+        mkdir -p /opt/ck-src && git -C /opt/ck-src init -q \
+        && git -C /opt/ck-src fetch -q --depth 1 https://github.com/ROCm/composable_kernel.git "${CK_PIN}" \
+        && git -C /opt/ck-src checkout -q FETCH_HEAD \
+        && mkdir -p /opt/kyojin/ck-fmha \
+        && CK_SRC=/opt/ck-src CK_JOBS="${CK_JOBS}" EXL3_ROCM_SDK="$(rocm-sdk path --root)" EXL3_CKMLA_OUT=/opt/kyojin/ck-fmha/libckmla.so bash kyojin_core/ext/ck_fmha/build_mla.sh \
+        && test -s /opt/kyojin/ck-fmha/libckmla.so && rm -rf /opt/ck-src /tmp/*; \
+    else echo "GPU_ARCH=${GPU_ARCH}: libckmla.so not built (Triton attention path)"; fi
+ENV EXL3_CKMLA_SO=/opt/kyojin/ck-fmha/libckmla.so
+# --- Layer B: native extension. Only the extension sources invalidate it. ---
+COPY kyojin_core/__init__.py ./kyojin_core/__init__.py
+# Only what the extension build reads (not ext/mlx or the Python kernels): an edit there must not recompile the native extension.
+COPY kyojin_core/ext/__init__.py kyojin_core/ext/build.py kyojin_core/ext/jit.py kyojin_core/ext/objcache.py ./kyojin_core/ext/
+COPY kyojin_core/ext/csrc/ ./kyojin_core/ext/csrc/
+RUN PYTORCH_ROCM_ARCH="${EXT_ARCHS}" python -m kyojin_core.ext.build --arch "${EXT_ARCHS}" \
+    && rm -rf kyojin_core/ext/_build/tmp_* /tmp/*
+# --- Layer C: everything else. ---
 COPY . ./
-RUN python -c "import torch, exllamav3_ext"
-# Last on purpose: the only layer that differs between the qwen, glm and mimo images. Defaults per model live in
-# docker/kyojin_args.py (context, sampling, hub repository); MODEL only picks which set the image starts with.
-ARG MODEL=qwen
-ENV KYOJIN_MODEL=$MODEL MODEL_DIR=/models PORT=8731 HOME=/root
-EXPOSE 8731
+RUN pip install --no-deps --no-build-isolation -e . && python -c "import torch, kyojin_core.server"
+ENV KYOJIN_ROCM_ARCH=${GPU_ARCH} HOME=/root
+EXPOSE 8080
 VOLUME ["/models"]
 HEALTHCHECK --start-period=900s --interval=30s --timeout=5s --retries=3 \
-    CMD curl -sf "http://127.0.0.1:${KYOJIN_PORT:-$PORT}/health" >/dev/null || exit 1
+    CMD curl -sf http://127.0.0.1:8080/health >/dev/null || exit 1
 STOPSIGNAL SIGTERM
-ENTRYPOINT ["/opt/kyojin/docker/entrypoint.sh"]
+ENTRYPOINT ["python", "-m", "kyojin_core.server", "--model", "/models", "--device", "cuda", "--host", "0.0.0.0", "--port", "8080"]
+CMD []

@@ -1,5 +1,5 @@
 blank_issues_enabled: true
 contact_links:
-  - name: Changes to ExLlamaV3 itself
-    url: https://github.com/turboderp-org/exllamav3/issues
-    about: Problems that also happen on upstream ExLlamaV3 belong in the upstream repository.
+  - name: Known limits of V2
+    url: https://github.com/Yamz-Labs/kyojin/blob/main/docs/RELEASE_NOTES_V2.md#known-limits
+    about: Check here first whether your problem is already a known limit.

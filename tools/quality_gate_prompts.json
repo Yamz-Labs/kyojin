@@ -1,0 +1,25 @@
+{
+ "short": [
+  "The quick brown fox jumps over the lazy dog while the sun sets slowly behind the hills.",
+  "Explain in two sentences why the sky appears blue during the day and red at sunset.",
+  "def fibonacci(n):\n    a, b = 0, 1\n    for _ in range(n):\n        a, b = b, a + b\n    return a\n\nprint([fibonacci(i) for i in range(10)])",
+  "La Révolution française a commencé en 1789 et a profondément transformé la société, le droit et les institutions du pays.",
+  "Q: What is 17 multiplied by 23? Show the steps.\nA: 17 x 23 = 17 x 20 + 17 x 3 = 340 + 51 = 391.",
+  "Dear team, the release is scheduled for Friday. Please make sure that all tests pass and that the documentation is updated before then.",
+  "SELECT customers.name, SUM(orders.total) FROM customers JOIN orders ON orders.customer_id = customers.id GROUP BY customers.name ORDER BY 2 DESC LIMIT 5;",
+  "Photosynthesis converts light energy into chemical energy stored in glucose, releasing oxygen as a by-product.",
+  "Der Zug nach Berlin fährt um acht Uhr ab und kommt gegen Mittag an, wenn es keine Verspätung gibt.",
+  "Step 1: preheat the oven to 180 degrees. Step 2: mix flour, sugar and eggs. Step 3: bake for thirty minutes.",
+  "{\"name\": \"example\", \"version\": \"1.2.3\", \"dependencies\": {\"alpha\": \"^2.0\", \"beta\": \"~1.4\"}, \"private\": true}",
+  "A binary search tree keeps its keys ordered, so lookup, insertion and deletion take logarithmic time on average.",
+  "El río atraviesa la ciudad de norte a sur y desemboca en el mar después de recorrer más de trescientos kilómetros.",
+  "Let x be a real number such that x squared minus five x plus six equals zero. Then x is either two or three.",
+  "User: Can you summarize the plot of Romeo and Juliet?\nAssistant: Two young lovers from feuding families secretly marry, and a chain of misunderstandings leads to their deaths, which finally reconciles the families.",
+  "for (int i = 0; i < n; ++i) { if (a[i] > max) { max = a[i]; } } // find the maximum element of the array"
+ ],
+ "long_seed": [
+  "A transformer language model reads a sequence of tokens and predicts the next one. Each layer mixes information between positions with attention and transforms every position with a feed-forward network. Quantization stores the weights with fewer bits to save memory and bandwidth, and the quality of the result is measured by comparing its output distributions with those of the original model on the same inputs.",
+  "The history of computing runs from mechanical calculators to vacuum tubes, transistors and integrated circuits. Each generation made machines smaller, faster and cheaper, and software grew from hand-written machine code to high-level languages, operating systems, networks and the web. Today large neural networks are trained on enormous text collections and run on specialised accelerators.",
+  "In a quiet harbour town the fishermen left before dawn and returned in the afternoon with baskets of silver fish. The market opened as soon as the boats touched the quay, and by evening the streets smelled of salt, smoke and fresh bread. Children counted the gulls, and old sailors told stories about storms that nobody else remembered."
+ ]
+}

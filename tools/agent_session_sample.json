@@ -1,0 +1,12 @@
+{"_comment": "tiny sample of a recorded agent session for agent_ttft_bench.py --replay (messages as sent to /v1/chat/completions; real recordings: same shape, longer tool results)",
+ "tools": [{"type": "function", "function": {"name": "read_file", "description": "Read a file", "parameters": {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}}}],
+ "messages": [
+  {"role": "system", "content": "You are a coding agent. Use tools to inspect the repository, then answer briefly."},
+  {"role": "user", "content": "Why does the build take 40 minutes?"},
+  {"role": "assistant", "content": "I will read the build config.", "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "read_file", "arguments": "{\"path\": \"Makefile\"}"}}]},
+  {"role": "tool", "tool_call_id": "c1", "content": "all: deps\n\tcc -O0 -o app $(SRC)\ndeps:\n\tpip install -r requirements.txt --no-cache-dir\n# no parallel jobs, -O0, deps reinstalled every run"},
+  {"role": "assistant", "content": "Now the CI file.", "tool_calls": [{"id": "c2", "type": "function", "function": {"name": "read_file", "arguments": "{\"path\": \".ci.yml\"}"}}]},
+  {"role": "tool", "tool_call_id": "c2", "content": "steps:\n  - run: make\n  - run: make test\n# make is called twice, no cache between runs"},
+  {"role": "assistant", "content": "The build is slow because make runs without -j, at -O0, and dependencies are reinstalled each run. Add -j, cache pip, build once."},
+  {"role": "user", "content": "Thanks. Now what would you change first?"}
+ ]}

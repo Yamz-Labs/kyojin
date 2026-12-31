@@ -1,0 +1,6 @@
+{
+ "torch:fail_recover/ticks*": "a lone request out of device memory before its first token is restarted once on an empty session: its prompt pass runs twice before it ends 'memory' (19 -> 20 ticks, 137 -> 168 rows); tokens and reasons identical",
+ "torch:spec_off/ticks*": "a lone request is a batch lane (_solo deleted): its rows go through the mixed / decode ticks of the lane instead of the single-session run ticks; tokens identical",
+ "torch:conc4/ticks.n": "a lone first arrival is a lane: how many ticks the first request alone gets before the other three join depends on the arrival race (74-76); rows and tokens identical",
+ "torch:spec_on/ticks.rows": "a lone request is a lane and its decode resumes on GraphSpec from the lane's first token: the last prompt row is read once (186 -> 184); tokens identical"
+}
