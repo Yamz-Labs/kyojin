@@ -62,7 +62,7 @@ To keep an eye on it: `/health`, `/v1/stats` and `/metrics` (Prometheus). `/admi
 
 <p align="center"><img src="assets/worlds.webp" alt="Five animated 3D worlds built from the same prompts by four local models running on Kyojin: Muse Glimmer 1.5 (RTX 3090), Mistral 5 Nano and Hy4.1 Flash (Strix Halo), and DeepSeek V4.1 Flash (Mac Studio M5 Ultra)" width="100%"></p>
 
-The same five prompts across our four flagship local models (Muse Glimmer 1.5, Mistral 5 Nano, Hy4.1 Flash, DeepSeek V4.1 Flash). Each model wrote its 3D world in three.js, opened it, looked at it with vision, and went back to fix it.
+The same five prompts across our four flagship local models (Muse Glimmer 1.5, Mistral 5 Nano, Hy4.1 Flash, DeepSeek V4.1 Flash). Each model wrote its 3D world in three.js, opened it, looked at it with vision, and went back to fix it. **[Explore all 20 interactive 3D worlds live in your browser →](https://yamzlabs.com/worlds/)**
 
 ## Speed
 
