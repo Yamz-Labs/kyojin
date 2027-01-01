@@ -1,6 +1,6 @@
-# TurboQuant KV: one shared format and op (kyojin-core, branch `core/tq-common`)
+# TurboQuant KV: shared format and ops
 
-Reference (numpy, normative): `kyojin_core/kv/tq_format.py` (+ `kv/tq_codebooks.py`). Tests: `tests/tq/`. Mac Metal = `kyojin_mlx/tq.py` (tq6w / tq5w; design from exllamav3 `cache/tq.py`, `doc/kv_tq.md`).
+Reference (numpy, normative): `kyojin_core/kv/tq_format.py` (+ `kv/tq_codebooks.py`). Tests: `tests/tq/`. Mac Metal backend: `kyojin_core/ext/mlx/tq.py` (design adapted from ExLlamaV3 `cache/tq.py`).
 
 ## Layout (per KV head vector x, head_dim D in {64,128,256}, bits in 2..6)
 - `y = R x`, `R = H diag(s) / sqrt(D)`: H = Sylvester Hadamard, `s = SIGNS[:D]` (1 -> +1, 0 -> -1; the 256-char prefix is shared by all D = `torch.rand(256, generator=manual_seed(20240611)) < 0.5 -> -1`).
@@ -26,23 +26,13 @@ write: codes equal except <=1e-4 fraction, and any mismatch is an adjacent code;
 
 ## Test commands
 - numpy only: `pytest tests/tq -q` (reference self-test + format checks)
-- MLX: `KYOJIN_MLX_PATH=~/kyojin-mlx $WORK/ernie55/venv/bin/python -m pytest tests/tq -q` (the venv with torch + mlx + mlx_lm; do NOT set PYTHONPATH)
-- new backend: one line in `tests/tq/backends.py`: `register("cuda", lambda: Adapter(get_backend("cuda"), to_dev=..., to_np=...))`, then `KYOJIN_TQ_PARITY=numpy,cuda pytest tests/tq -q`.
+- MLX: `KYOJIN_TQ_PARITY=numpy,mlx pytest tests/tq -q`
+- CUDA / HIP: `KYOJIN_TQ_PARITY=numpy,cuda pytest tests/tq -q` (or `hip`)
 
-## Mac numbers (the owning lane/RESULT.md, 23/11, cell tqv6, pool-pass kernel, ms per decode attention call, best UN 2 x split)
-| ctx | fp16 | TQ | ratio |
-|---|---|---|---|
-| 128K | 0.547 | 0.436 | x0.80 |
-| 512K | 2.012 | 1.507 | x0.75 |
-Loads-only floor x0.58 / x0.53 (38 % of the bytes). Caveat: those kernels skipped sink + window rows; the exact overlay was added as one extra split afterwards (tqv7, not measured in the notes I found). An earlier structure with the branch inside the load was x1.03-1.09 (slower than fp16): loop structure matters, not layout.
-
-## To implement
-- **the owning lane (CUDA)** and **lead_rocm (HIP)**: `kv_tq_write`, `kv_tq_read` (bit-exact), `attn_tq_decode` (T 1..8, pool + sink + ring, split-K, LSE merge, `R^T` on the output) in rows layout or a private runtime layout with a rows<->private converter; run `tests/tq` with your adapter until green at the stated tolerances; then pick the window mask/branch-free pool pass design that won on Mac (no branch inside the key load, all raw loads issued before decode).
-
-## HIP / ROCm (branch `ship/tq-hip`)
+## HIP / ROCm implementation
 `TorchTq` mixin (`backends/torch_tq.py`) on the rocm backend: `kv_tq_write` / `kv_tq_read` in torch (`kv/tq_torch.py`, bit-exact), `attn_tq_decode` through the native kernels CUDA and HIP share (`ext/csrc/kv/tq_attn.cu`, launched by `backends/torch_kv/tq_attn.py`: pool pass over split ranges + fp16 sink / ring pass with per-row pool / overlay select for T > 1, one merge + un-rotation), the shared score path off-GPU and without the ext (4 / 5 / 6 bits have their own instances, a pair with a 2 or 3 bit side one that reads the widths at run time) (window = 0 needs T = 1 for the kernel). GPU: `tests/backends/test_tq_ext.py`, `KYOJIN_TQ_PARITY=numpy,hip python -m pytest tests/tq -q`.
 
-## MLX graph engine (branch `blk/mlx`)
+## MLX graph engine
 `KYOJIN_TQ=kbits:vbits:sink:window` (`--kv-mode tq`) turns every eligible `kv` state of the V2 MLX graph into TurboQuant (`backends/mlx_tq_kv.py`); `attn_gqa` routes it. Eligibility on shapes only: plain GQA (`n_kv`, `head_dim` in {64, 128, 256}, both bit widths with a codebook), full attention (sliding-window layers are bounded and stay fp16), no sinks / bias-sink / MLA / DS4.1 caches. Two states, same bytes and codes as `ext/mlx/tq.TQKVCache` (layout 2, checkpoints layout 1):
 - `FixedTqKV` (window > 0, `new_state_fixed`): pool preallocated to the state cap, fp16 sink (+ one junk row) + circular ring (position p in slot p % R, R = window + margin, the layout of the torch store), live rows `n`, furthest written position `hi`. Rows <= 8 are written on device at the position array and attended with `TQKVCache._decode(dyn=(info, bound))`: L / S / T0 come from an int32 array computed on device, the splits from the Stepper's live bucket, so the step stays inside `mx.compile`. Prompt pieces (> 8 rows) run the TQKVCache write + chunked prefill on the same buffers. Spec rewind only moves `n` (exact within the margin); a deeper one, or a prompt piece after a rewind, refills the lost ring rows from the pool (`tq_store.ring_fix`).
 - `TqGqaKV` (window 0, growing graphs): wraps a TQKVCache; the graph steps eager.

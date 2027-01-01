@@ -5,7 +5,7 @@ What is new, installation and usage: [README](../README.md).
 
 ## What this project is for
 
-The goal is not to be the best, nor to have everyone use Kyojin. It is to move open-source local inference forward.
+Kyojin exists to move open-source local inference forward.
 Anyone is welcome to take the code, reuse it, improve it, and send it back.
 
 ## What V2 does
@@ -36,7 +36,7 @@ Anyone is welcome to take the code, reuse it, improve it, and send it back.
 
 ### Coming from 1.x
 
-Your packs and the old command-line flags still work. A flag that V2 does not support says so at startup instead of being ignored.
+Most 1.x packs (Qwen3.8 27B, Flash-Next, GLM-5.3 Flash, Hy4 Flash, Inkling 2 Mini) and command-line flags still work. A flag that V2 does not support fails at startup instead of being silently ignored.
 
 Two older models on Strix Halo, Qwen3.8 Flash-Next and GLM-5.3 Flash, are faster with several users, but slower than 1.9.1 in some cases with one user:
 
@@ -66,10 +66,8 @@ Published batch benchmarks are usually the continuous kind: compare them with th
 |---|---:|---:|
 | RTX 3090 (EXL3 4.17 bpw) | 426 | 107-108 |
 | Strix Halo (EXL3 4.17 bpw) | 154 | 92-102 |
-| Mac Studio M5 Ultra (Q4_K_M) | 530 | 113-201 |
 
 Served over HTTP, measured with `tools/serve_timeline.py` on Kyojin V2 builds, one run per cell (two waves for short chats).
-The Mac was running other work at the time, so do not compare its line with the other two.
 
 ## Coding agents
 

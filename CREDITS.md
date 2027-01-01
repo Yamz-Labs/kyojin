@@ -72,6 +72,7 @@ sayomiyori ([Glimmer](https://github.com/sayomiyori/glimmer15-lab), [Qwen4](http
 
 ## People
 
-Thank you to [@Shoresh613](https://github.com/Shoresh613), [@kh0pper](https://github.com/kh0pper), [@plprofetes](https://github.com/plprofetes), [@BillyOutlast](https://github.com/BillyOutlast), [@allarac](https://github.com/allarac).
+Thank you to everyone who tested, reported issues, benchmarked and sent changes:
+[@resynth](https://github.com/resynth), [@MangetsuC](https://github.com/MangetsuC), [@twstagg](https://github.com/twstagg), [@felladrin](https://github.com/felladrin), [@razethion](https://github.com/razethion), [@thebigen01](https://github.com/thebigen01), [@zaxbysauce](https://github.com/zaxbysauce), [@nobert](https://github.com/nobert), [@mostlygeek](https://github.com/mostlygeek), [@Idriss091](https://github.com/Idriss091), [@JoaoFay](https://github.com/JoaoFay), [@Shoresh613](https://github.com/Shoresh613), [@kh0pper](https://github.com/kh0pper), [@plprofetes](https://github.com/plprofetes), [@BillyOutlast](https://github.com/BillyOutlast), [@allarac](https://github.com/allarac), [@alexdelprete](https://github.com/alexdelprete), and community benchmarkers @ilikenwf, @kamjin3086, @OleksKon, @spawnax, @alanoo81, @dturini12, @ChrisC381, @morrisfamily and @xXm-mXx. `GET /metrics` was started by [@nobert](https://github.com/nobert) and expanded with [@alexdelprete](https://github.com/alexdelprete).
 
-If we used your work and missed you, or described it wrongly, open an issue and we will fix it.
+If your work was used and missed, or described inaccurately, open an issue to have it fixed.

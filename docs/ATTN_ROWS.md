@@ -47,11 +47,9 @@ MLA kv_lora 512 + rope 64, `max_len` inferred.
 - CUDA / ROCm: Triton runs there; DS4.1 HIP kernels still win where `select()` binds them.
 - Metal / MLX: no kernel (see ticket).
 
-## PORT ticket: Metal `attn_rows`
+## Metal port specification
 
-Owner: <owner>   Date: <date>   Status: open
-
-Implement in MLX/Metal (custom kernel or `mx.fast.metal_kernel`) the same op, selected by the same config values:
+To implement the same op in MLX/Metal (custom kernel or `mx.fast.metal_kernel`), selected by the same config values:
 1. Inputs: `q [T, H, dv + dr]` (fp16/bf16), a list of key sets `(K [N, dv + dr], lo[T], hi[T])`, `scale`, optional `sinks [H]`, `dv`.
 2. Math per row t, head h: `s = scale * q . K[n]` over `n in [lo[t], hi[t])` of every set, softmax over all sets + the sink logit, `out = p @ K[:, :dv]`.
    fp32 accumulators (m, l, acc); empty range -> only the sink (output 0, no NaN).
