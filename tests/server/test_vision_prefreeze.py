@@ -109,6 +109,7 @@ def vit(ops, block):
     tw = GV.VitTowerBase.__new__(GV.VitTowerBase)
     tw.o, tw.cfg = ops, SimpleNamespace(attn_block=block)
     tw.sdpa = lambda q, k, v: ops.sdpa(q, k, v, scale=q.shape[-1] ** -0.5)
+    tw.flash = lambda q: False                                         # a score matrix is built: the cap holds
     return tw
 
 

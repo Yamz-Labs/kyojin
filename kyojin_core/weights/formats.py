@@ -30,6 +30,7 @@ BF16_FMT = "bf16"
 F16_FMT = "f16"
 F32_FMT = "f32"
 GGUF_FMT = "gguf"
+NGRAM_FMT = "exl3_ngram"       # rows of an `exl3_ngram_trellis` n-gram table: one trellis ring per row + the bias of the row's hash head
 
 NVFP4_FMTS = frozenset({NVFP4_FMT, MXFP8_FMT})  # ModelOpt block-scaled expert modes (e2m1 nibbles / e4m3 bytes); the one membership set the MoE backends test
 

@@ -282,8 +282,11 @@ def run_batch(execs: list, _times: dict = None, seg_lens: list = None, head_idx=
         if plan.wants_rope and vals[plan.rope_pos_idx] is None:   # one delta a session: laid out over the grid, then its rows
             grid = {"pos": flat.pos}
             mrope_fill(grid, g, [getattr(ex, "rope_delta", 0) for ex in execs], seg_lens)
-            if (gp := grid.get("rope_pos")) is not None:
-                flat.held[plan.rope_pos_idx], vals[plan.rope_pos_idx] = gp, run_hooks.gather(gp, flat.fi, gp.ndim - 1)
+            if grid.get("rope_pos") is not None:
+                mrope_prepare(grid, getattr(g, "config", None) or {}, be)
+                gp = grid["rope_pos"]
+                ax = gp.ndim - 1 if (gp.ndim == 2 and gp.shape[0] == 3 and gp.shape[1] == flat.pos.shape[0]) else 0
+                flat.held[plan.rope_pos_idx], vals[plan.rope_pos_idx] = gp, run_hooks.gather(gp, flat.fi, ax)
     if plan.wants_rope or "rope_pos" in inputs:
         mvals = {"pos": vals[plan.pos_idx]}
         if vals[plan.rope_pos_idx] is not None:

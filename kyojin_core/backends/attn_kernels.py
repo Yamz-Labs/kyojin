@@ -662,7 +662,7 @@ class AttnKernels:
                 k.pop("rope_mode", None)
             return super().attn_mla(q, kva, pos, allow, state=state, **k)
         T, H, P, base = q.shape[0], k["n_head"], k["rope_dim"], k.get("rope_base", 1e4)
-        q = q.reshape(T, H, -1)
+        q, kva = q.reshape(T, H, -1), kva[:, :k["kv_lora"] + P]      # a pack may store the projection wider (EXL3 pads to 128 columns)
         o, k_b, v_b = self._mla_table(q, kva, qlat=qlat, **k)
         if mode and P > 0:
             q = self.rope_heads(q, pos, dims=P, base=base, head_dim=q.shape[-1], mode=mode).reshape(T, H, -1)
@@ -675,7 +675,7 @@ class AttnKernels:
         N, M, H = len(states), int(rows), k["n_head"]
         if N < 2 or not 1 <= M <= 16 or q.shape[0] != N * M or k.get("rope_mode") not in (None, "norm") or not self._mla_static(q, allow, k):
             return None
-        q3 = q.reshape(N * M, H, -1)
+        q3, kva = q.reshape(N * M, H, -1), kva[:, :k["kv_lora"] + k["rope_dim"]]
         o = self._mla_table(q3, kva, **k)[0]
         return mla_sessions(o, self, functools.partial(self.attn_mla, **k), q3[..., :q3.shape[-1] - k["rope_dim"]], (q, kva, pos, allow), states, M)
 

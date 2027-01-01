@@ -55,6 +55,51 @@ def test_a_bound_weight_places_itself(monkeypatch, lossy):
     assert get_ops("torch").to(w, "cpu") is w and H.move(w, "cuda", non_blocking=True) is w
 
 
+def test_a_copy_that_must_not_wait_leaves_from_a_pinned_block_of_its_own(monkeypatch):
+    """the card is faked: pageable memory goes through a new pinned block each time (torch's host cache holds it until the card has read it)"""
+    empty, to, blocks, sent, capturing = torch.empty, torch.Tensor.to, [], [], [False]
+
+    def alloc(*a, pin_memory=False, **k):
+        y = empty(*a, **k)
+        if pin_memory:
+            blocks.append(y)
+        return y
+    monkeypatch.setattr(torch, "empty", alloc)
+    monkeypatch.setattr(torch.Tensor, "is_pinned", lambda self: any(self is b for b in blocks))
+    monkeypatch.setattr(torch.Tensor, "to", lambda self, *a, **k: sent.append((self, k.get("non_blocking"))) or to(self, "cpu"))
+    monkeypatch.setattr(caps, "capturing", lambda: capturing[0])
+    monkeypatch.setattr(H, "lossy", lambda dev: False)
+    x = torch.arange(12, dtype=torch.float32).reshape(3, 4)
+    for src in (x, x.T, x[:0], x > 3):
+        H.move(src, "cuda", non_blocking=True)
+        assert sent[-1][0] is blocks[-1] and sent[-1][1] is True and torch.equal(blocks[-1], src)
+    assert len(blocks) == 4 and H.pinned(blocks[0], "cuda") is blocks[0]
+    was = x.clone()
+    a, b = H.pinned(x, "cuda"), H.pinned(x, "cuda")
+    x += 1                                                            # the block holds the values of the call
+    assert a is not b and a.data_ptr() != b.data_ptr() and torch.equal(a, was) and torch.equal(b, was)
+    H.move(x, "cuda")                                                 # a copy the caller waits for: from where it is
+    assert sent[-1][0] is x and len(blocks) == 6
+    big = torch.zeros(H.PIECE + 1, dtype=torch.uint8)
+    assert H.pinned(x, "cpu") is x and H.pinned(big, "cuda") is big
+    capturing[0] = True                                               # a capture would record the address of a block freed right after
+    assert H.pinned(x, "cuda") is x and len(blocks) == 6
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a card")
+def test_queued_copies_arrive_whole_behind_a_busy_stream():
+    a = torch.ones((2048, 2048), device="cuda")
+    for _ in range(20):
+        a = (a @ a) / 2048
+    sent = []
+    for i in range(64):                                               # one size, so the host cache has every chance to hand a block out too early
+        h = torch.full((4096,), float(i))
+        sent.append(H.move(h, "cuda", non_blocking=True))
+        h.fill_(-1)
+    torch.cuda.synchronize()
+    assert all(bool((y == i).all()) for i, y in enumerate(sent))
+
+
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a card")
 @pytest.mark.parametrize("shape,dtype", [((3, 70001), torch.float32), ((H.PIECE + 1,), torch.uint8), ((2, H.PIECE), torch.float16), ((5 * H.PIECE - 3,), torch.int8)])
 def test_the_staged_copy_gives_the_same_bits(shape, dtype):

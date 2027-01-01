@@ -12,6 +12,7 @@ from . import gguf as G
 from . import gguf_foreign as GX
 from . import safetensors as S
 from .csf_scale import scale_tensors
+from .formats import NGRAM_FMT
 from .names import family_for_gguf_arch, load_table
 from .tensor import Tensor
 from ..ref.exl3_k import exl3_k_from_width, exl3_tile_layout
@@ -259,9 +260,9 @@ def _open(path, family, table_dir, header_only) -> WeightSource:
     plain = []                                                                 # (name the table maps, Tensor): EXL3 linears first, then the stored tensors
     if exl3:
         for k in sorted(infos):
-            if not k.endswith(".trellis") or (len(infos[k].shape) == 2 and ".shard_" in k):     # (2-D `shard_N.trellis` = rows of an out-of-line n-gram table, not a linear)
-                continue
             pre = k[:-len(".trellis")]
+            if not k.endswith(".trellis") or (len(infos[k].shape) == 2 and (".shard_" in k or pre + ".head_bias" in infos)):     # 2-D = rows of an out-of-line n-gram table, not a linear
+                continue
             parts = {}
             for p in EXL3_PARTS:
                 if pre + "." + p in infos:
@@ -294,7 +295,10 @@ def _open(path, family, table_dir, header_only) -> WeightSource:
         hk = k
         if k.endswith(".weight_packed") and k[:-len("_packed")] not in infos:     # compressed-tensors NVFP4 linear: the payload of `<p>.weight` (its scales stay native names)
             hk = k[:-len("_packed")]
-        plain.append((hk, _st_tensor(info)))
+        t = _st_tensor(info)
+        if k.endswith(".trellis") and len(info.shape) == 2:                     # n-gram table rows: K / row_dim / codebook are in that file's header
+            t.meta["st_meta"] = info.file.metadata
+        plain.append((hk, t))
     if tab is None:
         for hk, t in plain:
             ws._add(hk if hk != t.native else None, t)
@@ -351,8 +355,37 @@ def _row_shards(tab, natives: Dict[str, Tensor]):
         if any(t.fmt != ts[0].fmt or len(t.shape) != 2 or t.shape[1] != ts[0].shape[1] or t.loc is None for t in ts):
             raise ValueError(f"{canon}: parts of one row table differ in format or width: {[(t.native, t.fmt, tuple(t.shape)) for t in ts]}")
         meta = {"row_shards": [(int(t.shape[0]), *t.loc) for t in ts]}
-        yield canon, Tensor(canon, "", ts[0].fmt, (sum(int(t.shape[0]) for t in ts), int(ts[0].shape[1])), sum(int(t.nbytes) for t in ts), None,
-                            loc=ts[0].loc, meta=meta), [k for _, k in parts]
+        fmt, dim, used = ts[0].fmt, int(ts[0].shape[1]), [k for _, k in parts]
+        if ts[0].native.endswith(".trellis"):
+            fmt, (meta["ngram"], dim, side) = NGRAM_FMT, _ngram_parts(natives, ts)
+            used += side
+        yield canon, Tensor(canon, "", fmt, (sum(int(t.shape[0]) for t in ts), dim), sum(int(t.nbytes) for t in ts), None, loc=ts[0].loc, meta=meta), used
+
+
+def _ngram_parts(natives: Dict[str, Tensor], ts: List[Tensor]):
+    """the parts of an `exl3_ngram_trellis` table (exllamav3 conversion/ngram.py: one trellis ring per row, decoded value + its hash head's bias), laid end
+    to end in the order of `ts` -> ({"bias": fp32 [heads of all parts, dim], "starts": first row of each head in the joined table}, dim, side tensor names).
+    A part's `head_offsets` count from its own first row. A table that does not describe its own rows is refused: it would decode to noise."""
+    bias, starts, side, first, dim = [], [], [], 0, 0
+    for t in ts:
+        md, pre = t.meta.get("st_meta") or {}, t.native[:-len(".trellis")]
+        if md.get("format") != "exl3_ngram_trellis" or md.get("codebook") != "mul1":
+            raise ValueError(f"{t.native}: not an exl3_ngram_trellis mul1 table (header format {md.get('format')!r}, codebook {md.get('codebook')!r})")
+        K, dim = int(md["K"]), int(md["row_dim"])
+        names = [f"{pre}.{n}" for n in ("head_bias", "head_offsets", "head_vocab_sizes", "layer_multipliers")]
+        if missing := [n for n in names if n not in natives]:
+            raise ValueError(f"{t.native}: the table lacks {', '.join(missing)}")
+        hb, off, size = (natives[n] for n in names[:3])
+        off, size = (np.ascontiguousarray(a.view()).reshape(-1).view("<i8") for a in (off, size))
+        if dim * K % 16 or int(t.shape[1]) != 1 + dim * K // 16 or tuple(hb.shape) != (len(off), dim):
+            raise ValueError(f"{t.native}: rows of {t.shape[1]} words and head_bias {tuple(hb.shape)} do not fit K={K}, row_dim={dim}, {len(off)} heads")
+        if not np.array_equal(off, np.cumsum(size) - size) or int(size.sum()) != int(t.shape[0]):
+            raise ValueError(f"{t.native}: head_offsets / head_vocab_sizes do not cover its {t.shape[0]} rows head after head")
+        bias.append(D._f32(hb))
+        starts.append(off + first)
+        side += names
+        first += int(t.shape[0])
+    return {"bias": np.concatenate(bias), "starts": np.concatenate(starts)}, dim, side
 
 
 def _dir_config(path) -> dict:

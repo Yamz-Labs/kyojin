@@ -305,7 +305,7 @@ class TorchOps(_Shared):
         buf = bufs.get(key)
         if buf is None or buf.shape != src.shape or buf.dtype != src.dtype or not self.same_device(buf.device, device):
             buf = bufs[key] = torch.empty(src.shape, dtype=src.dtype, device=device)
-        return buf.copy_(src, non_blocking=True)
+        return buf.copy_(host_copy.pinned(src, buf.device), non_blocking=True)
     def host_ints(self, values, dtype): return torch.tensor(values, dtype=getattr(torch, dtype))
     def start_of(self, x): return x.data_ptr()
     def same_start(self, view, buf): return view.data_ptr() == buf.data_ptr()

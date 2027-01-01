@@ -1,6 +1,6 @@
 # Changelog
 
-## [2.0.0] - 2026-12-31
+## [2.0.0] - 2027-01-01
 
 Kyojin V2 is a new engine that replaces the 1.x releases: one package, `kyojin_core`, for Apple Silicon, NVIDIA and AMD Strix Halo,
 instead of one runner per model. More in the [release notes](docs/RELEASE_NOTES_V2.md).

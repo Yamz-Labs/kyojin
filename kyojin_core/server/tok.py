@@ -44,6 +44,9 @@ class Tok:
     def token_to_id(self, t):
         return self.tj.token_to_id(t)
 
+    def id_to_token(self, i):
+        return self.tj.id_to_token(i)                              # structured output reads the bytes of a partial-character token from it
+
     def __len__(self):
         return self.tj.get_vocab_size()
 

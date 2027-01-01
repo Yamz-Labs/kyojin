@@ -17,6 +17,7 @@ The Qwen GDN state needs a prompt-end snapshot to rewind (phase 2). A device err
 --slots 1: one slot = the single-session pool (max_sessions 1), one request at a time on the speculative path."""
 from __future__ import annotations
 
+import copy
 import gc
 import math
 import os
@@ -312,7 +313,7 @@ class BatchGraphEngine(_sched_mod.PrefillCuts, _sched_mod.EngineLifecycleMixin, 
             ft = gs.freeze_cost(self.warm_ids)
             if ft is not None:
                 self.log(f"spec policy cost table frozen ({gs.spec_cost_source or '?'}, plain-step units): {ft}")
-        self.pool.stream(self.sid, self.warm_ids, 8)
+        self._warm_reply()
         self.log(f"graph engine warm-up: {type(gs).__name__} {time.time() - t0:.1f}s")
         self._see_decoder(gs)
         try:                                                           # ROCm exl3: pay the dense-GEMM tuner here, not as a 40-100 s stall inside a request
@@ -326,6 +327,19 @@ class BatchGraphEngine(_sched_mod.PrefillCuts, _sched_mod.EngineLifecycleMixin, 
         except Exception as e:  # noqa: BLE001
             self.log(f"dense GEMM prime skipped: {e}")
         self._warm_long()                                    # after the tuner prime: the full-size chunk runs against primed GEMM keys, so the first real long prompt finds them cached
+
+    def _warm_reply(self) -> None:
+        """a few tokens of a reply on the warm prompt, so the path a request takes has run once. Its drafted passes are cold: their times are no
+        price, and the table of pass prices stays as the warm-up timed it (the first sample of a row count rescales every row count no round has
+        measured yet, so a cold one prices them all too high until a round runs each of them)"""
+        table = self.pool.__dict__.get("_pass_cost")                   # one for every session's decoder (SessionPool.decoder)
+        was = None if table is None else copy.deepcopy(vars(table))
+        try:
+            self.pool.stream(self.sid, self.warm_ids, 8)
+        finally:
+            if was is not None:
+                vars(table).clear()
+                vars(table).update(was)
 
     def _say_paths(self) -> None:
         """One slot: the pack's own draft head is bound with the session's decoder, which a server without a warm-up only made at its first
@@ -2106,7 +2120,7 @@ class BatchGraphEngine(_sched_mod.PrefillCuts, _sched_mod.EngineLifecycleMixin, 
         try:
             ar.evict(self.sid, sess["ex"])
             gs.warmup(self.warm_ids, extra=self.reserve_ahead)
-            self.pool.stream(self.sid, self.warm_ids, 8)
+            self._warm_reply()
             self._forget_costs()
         except Exception as e:                                        # noqa: BLE001  (a warm-up extra: the first requests capture instead)
             self.log(f"[arena] solo re-warm skipped ({type(e).__name__}: {e})")

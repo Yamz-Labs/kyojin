@@ -27,7 +27,7 @@ def flat_rows(shape) -> int:
 
 
 class _NumpyOps:
-    """Minimal numpy OpTable for the reference path (spec/heads/dflash2.py): only the primitives rms_factor / rms_norm use."""
+    """Minimal numpy OpTable: the primitives of rms_factor / rms_norm (spec/heads/dflash2.py) and of pack_ops.ring_values (a step's table rows)."""
     kind = "numpy"
     _DT = {"float32": np.float32, "float16": np.float16, "float64": np.float64, "int32": np.int32, "int64": np.int64, "bool": np.bool_}
 
@@ -45,6 +45,15 @@ class _NumpyOps:
 
     def sqrt(self, x):
         return np.sqrt(x)
+
+    def view(self, x, dtype):
+        return x.view(self._DT[dtype])
+
+    def arange_like(self, n, ref):
+        return np.arange(n)
+
+    def concat(self, xs, axis=0):
+        return np.concatenate(xs, axis)
 
 
 NP_OPS = _NumpyOps()

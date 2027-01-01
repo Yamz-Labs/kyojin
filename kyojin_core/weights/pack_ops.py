@@ -160,16 +160,19 @@ def hadamard(o, x):
     return x.reshape(shape) * (n ** -0.5)
 
 
+def ring_values(o, rings, codebook, dim: int):
+    """trellis rings [N, words] int16 -> codebook value x ring scale, fp32 [N, dim] (before any rotation or bias)"""
+    from kyojin_core.weights.exl3_rows import ring_bits
+    states, scales = ring_states(o, rings, ring_bits(rings.shape[1], dim))
+    return o.cast(codebook[states], "float32") * o.cast(scales, "float32")[:, None]
+
+
 def exl3_decode_rows(o, raw, signs, codebook):
     """EXL3 trellis rows: raw [N, groups * words] int16 (or its bytes as uint8) + signs [groups, 256] -> float32 [N, groups * 256]"""
-    from kyojin_core.weights.exl3_rows import ring_bits
     if o.dtype_of(raw) == "uint8":
         raw = o.view(raw, "int16")
     groups, n = int(signs.shape[0]), raw.shape[0]
-    rings = raw.reshape(n * groups, -1)
-    states, scales = ring_states(o, rings, ring_bits(rings.shape[1]))
-    vals = o.cast(codebook[states], "float32") * o.cast(scales, "float32")[:, None]
-    vals = hadamard(o, vals).reshape(n, groups, EXL3_GROUP) * o.to(o.cast(signs, "float32"), o.device_of(raw)).reshape(1, groups, EXL3_GROUP)
+    vals = hadamard(o, ring_values(o, raw.reshape(n * groups, -1), codebook, EXL3_GROUP)).reshape(n, groups, EXL3_GROUP) * o.to(o.cast(signs, "float32"), o.device_of(raw)).reshape(1, groups, EXL3_GROUP)
     return vals.reshape(n, groups * EXL3_GROUP)
 
 

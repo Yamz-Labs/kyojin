@@ -18,7 +18,6 @@ import zlib
 from typing import Any
 
 from kyojin_core.chat import ChatError
-from kyojin_core.chat.system_turns import system_anywhere
 
 from .check import EFFORT_NAMES
 
@@ -188,7 +187,7 @@ class Request:
                 if not out:
                     lead.append(text)
                 elif text:
-                    out.append({"role": "system" if system_anywhere(self.app.family) else "user", "content": text})
+                    out.append({"role": "system", "content": text})      # app.render merges it where the template refuses one, as for the chat route
                     turn = None
             elif role == "user" or (role is None and it.get("content")):            # or an item type of a later client that carries text
                 out.append({"role": "user", "content": _content(it.get("content"), self.vision, f"{where}.content")})

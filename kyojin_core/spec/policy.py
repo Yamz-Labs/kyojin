@@ -178,6 +178,7 @@ class CostModel:
         self.host = None                        # frozen table only: ms the host adds to a spec round beyond its timed draft + verify (bookkeeping, accept rule, observe: serial, a pipelined plain token hides it)
         self.a, self.cm = float(alpha), float(common)
         self.seeded, self.s0, self.ratios = set(), {}, []
+        self.doubt = set()                      # seeded rows whose first pass was far over the seed: not believed until a second one
         self.prov = set()                       # provisional cold first observations (rows / "fill" / "step"): the second one replaces them
         self.passes, self.last = 0, {}          # verify passes observed, and the index of each row count's last one
         self.frozen = False
@@ -211,6 +212,9 @@ class CostModel:
         """a seeded row's first observation: the measurement replaces the seed, the other seed-only rows follow the median measured / seed ratio.
         Bounded like the EMA (at most 3 x the seed): a first pass that pays a one-off (a kernel built or a graph captured at its first use) would
         otherwise price that row and, through the ratio, every seed-only row"""
+        if rows > 1 and ms > 1.5 * self.v[rows] and rows not in self.doubt:     # far over its seed: a one-off until the next pass says the same
+            self.doubt.add(rows)
+            return
         self.seeded.discard(rows)
         ms = min(float(ms), 3.0 * self.s0[rows])
         self.ratios.append(ms / self.s0[rows])

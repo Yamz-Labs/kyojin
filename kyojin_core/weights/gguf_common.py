@@ -25,6 +25,9 @@ _CHUNK_DEQ_BYTES = 256 << 20
 _INT_DT = {"i64": np.int64, "i32": np.int32}
 _DEV_QUANT = ("q4_0", "q8_0", "iq4_nl")
 _DRAFT_EXPERTS_Q8 = True  # False = keep a draft-only dense expert stack in bf16
+NGRAM_DECODE_ROWS = 1 << 13     # rows of one trellis decode: its int64 temporaries stay a few MB whatever the prompt
+NGRAM_STEP_IDS = 256            # row ids of a decode / verify step: decoded on this thread and copied up once. On the card it is a dozen small launches per
+#                                 table and session, issued while the step's graph waits for the CPU
 
 
 def serve_dtype(dtype=None):
@@ -88,6 +91,33 @@ class _RowTableBase:
 
     def _ids(self, ids) -> np.ndarray:
         return np.asarray(ids, dtype=np.int64)
+
+    def ngram_rows(self, ids, dev=None):
+        """rows of an `exl3_ngram_trellis` table -> fp32 [*ids.shape, dim] on `dev`, decoded by array ops (numpy for a step, else `kit`): each distinct
+        row is one ring (codebook value x its scale), plus the bias of the hash head its row id falls in (meta "ngram", weights/source._ngram_parts)"""
+        from .pack_ops import ring_values
+        o, meta, idx = self.kit.o, self.t.meta["ngram"], self._ids(ids)
+        flat = idx.reshape(-1)
+        inv, raw = self._raw_unique(flat)
+        inv = np.asarray(inv, np.int32).reshape(-1)
+        rings = np.ascontiguousarray(raw).view(np.int16)
+        head = (np.searchsorted(meta["starts"], flat, side="right") - 1).astype(np.int32)
+        if flat.size <= NGRAM_STEP_IDS:
+            from kyojin_core.graph.block_math import NP_OPS
+            from kyojin_core.ref.exl3 import codebook
+            rows = ring_values(NP_OPS, rings, codebook(), self.dim)[inv] + meta["bias"][head]
+            return o.put(rows, dev, non_blocking=True).reshape(*idx.shape, self.dim)
+        rings = o.put(rings, dev, non_blocking=True)
+        dev = o.device_of(rings)
+        codebook = self.kit.codebook(dev)
+        vals = [ring_values(o, rings[a:a + NGRAM_DECODE_ROWS], codebook, self.dim) for a in range(0, max(1, len(raw)), NGRAM_DECODE_ROWS)]
+        vals = vals[0] if len(vals) == 1 else o.concat(vals, 0)
+        held = self.__dict__.setdefault("_head_bias", {})
+        bias = held.get(str(dev))
+        if bias is None:
+            bias = held[str(dev)] = o.put(meta["bias"], dev)
+        rows = vals[o.put(inv, dev, non_blocking=True)] + bias[o.put(head, dev, non_blocking=True)]
+        return rows.reshape(*idx.shape, self.dim)
 
     def prefetch(self, ids):
         if self._ssd is not None:

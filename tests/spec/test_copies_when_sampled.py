@@ -222,3 +222,5 @@ def test_a_block_drafter_keeps_its_fixed_depth_for_sampled_requests():
     pick, cost = S.make_pick(Sampling(temperature=1.0)), CostModel()
     assert arm.spec_controller(Block(), 15, cost, "k", pick) is None
     assert arm.spec_controller(Block(), 15, cost, "k", None) is not None
+    Block.head = type("TopOne", (), {"ranks": False})                # its drafts cannot be ranked with the request's noise: the depth is measured
+    assert arm.spec_controller(Block(), 15, cost, "k", pick) is not None

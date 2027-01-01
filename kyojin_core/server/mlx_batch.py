@@ -197,13 +197,18 @@ class Wave(PrefillCuts, UnifiedRoundMixin):
         if dr.needs_taps:
             tt = ln.tt
             if not taps_reach(tt, len(ids), 1):   # a short tail (a lane that ended in plain rounds, then a short new suffix) still arms: the window fills
-                if getattr(dr, "cold_resume", None) is None:
+                resume = getattr(dr, "cold_resume", None)
+                if resume is None and not getattr(dr, "cold_start", False):
                     self.engine.stats["batch_spec_no_taps"] += 1  # restored with no taps up to the prompt end: pad drafts
                     return
                 if (rope := getattr(dr, "set_prompt_rope", None)) is not None:
                     rope(rope_delta(ln.s) if ln.s.vl else 0)
                 dr.prompt_keys = list(ids) if ln.s.vl else None
-                dr.cold_resume(text, len(ids))
+                if resume is not None:
+                    resume(text, len(ids))
+                else:                                         # a head that joins at any row: an empty context at the next one, the verify rows fill it
+                    dr.reset(text)
+                    dr.state.n_ctx = len(ids)
                 ln.tt = None                                  # stale pre-gap tail dropped; the next verify round restarts ln.tt at len(ids)
             else:
                 ent = self.engine.prefix.entries.get(ln.pc_key) if ln.pc_key is not None else None

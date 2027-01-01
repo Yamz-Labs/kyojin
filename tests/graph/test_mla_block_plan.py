@@ -44,6 +44,13 @@ def test_verify_flags():
     assert c.log == ["clr"]
 
 
+@pytest.mark.parametrize("lv,seqlen", [(False, 1), (False, 12), (True, 12)])
+def test_a_pass_of_any_size_forgets_the_last_rewind(lv, seqlen):
+    """the note is the id() of a snapshot: kept past a pass, a later snapshot at that address would be taken as already rewound"""
+    c = _cache(lv=lv); verify_flags(c, 0, 10, seqlen, 1)
+    assert c._rewound_snap_id is None
+
+
 @pytest.mark.parametrize("start,seqlen,ratio", [(0, 5, 4), (3, 1, 4), (3, 9, 4), (6, 20, 8), (5, 2, 4), (8, 7, 4)])
 def test_compress_chunk_plan_covers_rows(start, seqlen, ratio):
     p = compress_chunk_plan(start, seqlen, ratio)

@@ -121,15 +121,15 @@
   {
     "id": "hy4.1-flash",
     "name": "Hy4.1 Flash",
-    "repo": "RadixArk/Hy4.1-flash-NVFP4",
-    "revision": "1e84bce5843fd80cb48d9bc0c8cfe9bc1b543be9",
-    "quant": "NVFP4",
-    "size_gb": 227.0,
-    "backends": ["cuda"],
+    "repo": "Honkware/Hy4.1-flash-exl3-4.0bpw",
+    "revision": "6525742a91e7f4dbb92d7736f004e955168ff588",
+    "quant": "EXL3 4.0bpw",
+    "size_gb": 116.0,
+    "backends": ["mlx", "cuda"],
     "min_ram_gb": 120,
     "min_vram_gb": 120,
     "rank": 40,
-    "notes": "Run by us on a 128 GB Strix Halo. A 227 GB download. Close every other large program."
+    "notes": "Run by us on a 256 GB Mac and a 128 GB Strix Halo. Close every other large program on 128 GB."
   },
   {
     "id": "nanbeige-4.3-3b",

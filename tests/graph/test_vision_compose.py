@@ -121,6 +121,7 @@ class NumpyVit(V.VitTowerBase):
     def host_patches(self, p): return p
     def trig(self, ang): return np.cos(ang)[:, None], np.sin(ang)[:, None]
     def sdpa(self, q, k, v): return sdpa(q, k, v)
+    def flash(self, q): return False
     def tick(self, *arrays): pass
 
 
@@ -226,6 +227,7 @@ def test_patch_merger_tower_forward():
         def host(self, a): return a
         def trig(self, ang): return np.cos(ang)[:, None, :], np.sin(ang)[:, None, :]
         def sdpa(self, q, k, v): return sdpa(q, k, v)
+        def flash(self, q): return False
         def tick(self, *arrays): pass
 
     meta = dict(image_token_id=1, D=D, L=1, heads=H, hd=hd, patch=2, merge=m, max_size=8, theta=100.0, eps=1e-5, eps_out=1e-5, brk=2, end=3)
@@ -286,7 +288,7 @@ def test_window_tower():
     gh, gw, side, n = 4, 6, 4, 24
     ln = lambda x, w, b, eps: (x - x.mean(-1, keepdims=True)) / np.sqrt(x.var(-1, keepdims=True) + eps) * w + b
     lin = O.linear
-    leaf = types.SimpleNamespace(o=O, to_dev=lambda a: a, host=lambda a: a, ln=ln, sdpa=sdpa,
+    leaf = types.SimpleNamespace(o=O, to_dev=lambda a: a, host=lambda a: a, ln=ln, sdpa=sdpa, flash=lambda q: False,
                                  trig=lambda a: (np.cos(a)[:, None, :], np.sin(a)[:, None, :]))
     layer = lambda: {**{f"{p}w": rand(8, 8) for p in "qkvp"}, **{f"{p}b": rand(8) for p in "qkvp"}, "n1w": 1 + rand(8), "n1b": rand(8),
                      "n2w": 1 + rand(8), "n2b": rand(8), "f1w": rand(10, 8), "f1b": rand(10), "f2w": rand(8, 10), "f2b": rand(8)}

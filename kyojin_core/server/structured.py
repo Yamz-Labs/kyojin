@@ -8,21 +8,28 @@ the request's own law on the masked row), so a constrained request is exact: it 
 JSON. The pick carries `.sp` when sampled or accepts greedy drafts via `ConstrainedPick.accepts()`, so constrained slots can still draft.
 
 Schema subset: type (incl. lists), enum, const, properties / required / additionalProperties, items / minItems / maxItems,
-anyOf / oneOf, local $ref (#/$defs, #/definitions). Other keywords (pattern, lengths, ranges, format) are ignored, not rejected.
+anyOf / oneOf / allOf, local $ref (#/$defs, #/definitions). Other keywords (pattern, lengths, ranges, format) are ignored, not rejected.
 An object with properties accepts those keys only (OpenAI strict style) unless additionalProperties is true / a schema.
-Limits: a token that is a partial UTF-8 sequence is never allowed; whitespace between JSON tokens is free.
+A token holding part of a UTF-8 character (a byte token: emoji, rare CJK) is stepped byte by byte, where the vocabulary has every continuation
+byte and the tokenizer names a token's bytes. A step that raises ends its own reply only (ConstrainedPick), never the others of the batch.
+Limits: whitespace between JSON tokens is free.
 """
 from __future__ import annotations
 
+import codecs
 import json
 import re
 import threading
 from bisect import bisect_left
 from collections import OrderedDict
+from typing import NamedTuple
 
-from kyojin_core.graph.token_guard import token_argmax
+from kyojin_core.engine.lanes import is_handle_limit, is_oom
+from kyojin_core.graph.token_guard import NO_TOKEN, token_argmax
 from kyojin_core.chat.base import QUOTES
 from kyojin_core.graph.ops import get_ops
+from kyojin_core.server.api import CONSTRAINT_ERROR
+from kyojin_core.weights.tekken import bytes_to_unicode
 
 WS = " \t\n\r"
 DIGITS = "0123456789"
@@ -34,6 +41,10 @@ _HEX_SET = frozenset(HEX)
 _ESC_SET = frozenset('"\\/bfnrtu')
 _ESIGN_SET = frozenset("+-0123456789")
 _WS_COLON = frozenset(WS + ":")
+_BYTE_OF = {c: b for b, c in bytes_to_unicode().items()}   # byte-level BPE (GPT-2 map): character of a token string -> byte
+_BYTE_FALLBACK = re.compile(r"<0x([0-9A-Fa-f]{2})>")      # SentencePiece byte fallback token
+_JSON_TYPES = frozenset({"object", "array", "string", "integer", "number", "boolean", "null"})
+_MAX_ALTERNATIVES = 64                                     # anyOf / oneOf inside allOf multiply: the bound of the product
 
 
 def _first_ranges(keys: list) -> dict:
@@ -54,6 +65,139 @@ class SchemaError(ValueError):
 
 
 # ----------------------------------------------------------------------------------------------------------- schema -> node
+def _resolve(root, ref):
+    """the part of `root` a local $ref names"""
+    if not isinstance(ref, str) or (ref != "#" and not ref.startswith("#/")):
+        raise SchemaError(f"unsupported $ref {ref!r} (local '#/...' only)")
+    cur = root
+    for part in ([] if ref == "#" else ref[2:].split("/")):
+        if not isinstance(cur, dict) or part not in cur:
+            raise SchemaError(f"unresolved $ref {ref!r}")
+        cur = cur[part]
+    return cur
+
+
+def _alternatives(schema, root, depth=0) -> list:
+    """`schema` as a list of alternatives, each the list of plain schemas (no $ref / allOf / anyOf / oneOf) that all hold in it"""
+    if depth > 32:
+        raise SchemaError("allOf nests too deep (a recursive $ref?)")
+    if schema is True:
+        return [[]]
+    if not isinstance(schema, dict):
+        raise SchemaError("schema must be an object" if schema is not False else "allOf holds a schema no value can match")
+    rest = {k: v for k, v in schema.items() if k not in ("$ref", "allOf", "anyOf", "oneOf", "$defs", "definitions")}
+    out = [[rest] if rest else []]
+
+    def both(more):
+        if len(out) * len(more) > _MAX_ALTERNATIVES:
+            raise SchemaError(f"allOf expands to more than {_MAX_ALTERNATIVES} alternatives")
+        return [a + b for a in out for b in more]
+    if "$ref" in schema:
+        out = both(_alternatives(_resolve(root, schema["$ref"]), root, depth + 1))
+    for key in ("allOf", "anyOf", "oneOf"):
+        if key not in schema:
+            continue
+        subs = schema[key]
+        if not isinstance(subs, list) or not subs:
+            raise SchemaError(f"{key} must be a non-empty list")
+        if key == "allOf":
+            for sub in subs:
+                out = both(_alternatives(sub, root, depth + 1))
+        else:
+            out = both([a for sub in subs for a in _alternatives(sub, root, depth + 1)])
+    return out
+
+
+def _dump(v) -> str:
+    return json.dumps(v, sort_keys=True)
+
+
+def _all_of(subs: list):
+    """one schema for "all of `subs`" (equal ones once)"""
+    uniq = list({_dump(x): x for x in subs}.values())
+    return uniq[0] if len(uniq) == 1 else {"allOf": uniq}
+
+
+def _is_type(v, types) -> bool:
+    if isinstance(v, bool):
+        return "boolean" in types
+    if isinstance(v, int):
+        return "integer" in types or "number" in types
+    kind = {float: "number", str: "string", list: "array", dict: "object", type(None): "null"}[type(v)]
+    return kind in types or (kind == "number" and "integer" in types and v.is_integer())
+
+
+def _intersect(parts: list):
+    """the one schema (supported subset) that holds exactly where every schema of `parts` does; None when no value can"""
+    types = values = None
+    for p in parts:
+        if (t := p.get("type")) is not None:
+            t = set(t) if isinstance(t, list) else {t}
+            if not t <= _JSON_TYPES:
+                raise SchemaError(f"unsupported type {p['type']!r}")
+            if types is not None:                                    # an integer is a number
+                t = (types & t) | ({"integer"} if ("integer" in types and "number" in t) or ("number" in types and "integer" in t) else set())
+            types = t
+        if "const" in p or "enum" in p:
+            got = [p["const"]] if "const" in p else p["enum"]
+            if not isinstance(got, list) or not got:
+                raise SchemaError("enum must be a non-empty list")
+            keep = {_dump(v) for v in got}
+            values = list(got) if values is None else [v for v in values if _dump(v) in keep]
+    closed = [p.get("properties") or {} for p in parts if p.get("additionalProperties") is False]
+    needed = [r for p in parts if isinstance(p.get("required"), list) for r in p["required"]]
+    if any(r not in x for r in needed for x in closed):              # a required key that another schema forbids: no object
+        types = (types or {"object"}) - {"object"}
+    if types is not None and not types:
+        return None
+    if values is not None:
+        values = [v for v in values if types is None or _is_type(v, types)]
+        return {"enum": values} if values else None
+    out = {} if types is None else {"type": sorted(types) if len(types) > 1 else next(iter(types))}
+
+    # objects: a schema that closes its keys (additionalProperties false) also closes them for the others
+    props, required = [p.get("properties") or {} for p in parts], []
+    if not all(isinstance(x, dict) for x in props):
+        raise SchemaError("properties must be an object")
+    for p in parts:
+        if not isinstance(p.get("required", []), list):
+            raise SchemaError("required must be a list")
+        required += [r for r in p.get("required", []) if r not in required]
+    names, merged = list(dict.fromkeys(k for x in props for k in x)), {}
+    for name in names:
+        if any(name not in x for x in closed):
+            continue
+        subs = [x[name] if name in x else p["additionalProperties"] for p, x in zip(parts, props)
+                if name in x or isinstance(p.get("additionalProperties"), dict)]
+        merged[name] = _all_of(subs)
+    if names:
+        out["properties"] = merged
+    if required:
+        out["required"] = required
+    extra = [p["additionalProperties"] for p in parts if "additionalProperties" in p]
+    if closed or (names and not merged):
+        out["additionalProperties"] = False
+    elif schemas := [x for x in extra if isinstance(x, dict)]:
+        out["additionalProperties"] = _all_of(schemas)
+    elif extra:
+        out["additionalProperties"] = True
+    if items := [p["items"] for p in parts if "items" in p]:
+        out["items"] = _all_of(items)
+    if low := [int(p["minItems"]) for p in parts if p.get("minItems") is not None]:
+        out["minItems"] = max(low)
+    if high := [int(p["maxItems"]) for p in parts if p.get("maxItems") is not None]:
+        out["maxItems"] = min(high)
+    return out
+
+
+def _conjunction(schema, root):
+    """a schema with allOf -> the same constraint without it at the top: one merged schema, or anyOf of one per alternative"""
+    got = [m for m in map(_intersect, _alternatives(schema, root)) if m is not None]
+    if not got:
+        raise SchemaError("no value can match every schema of allOf")
+    return got[0] if len(got) == 1 else {"anyOf": got}
+
+
 def compile_schema(schema, defs=None, _root=None, _seen=0):
     """a JSON schema (dict / bool) -> a hashable node. ('ref', name) nodes resolve through the defs dict of the Grammar."""
     root = schema if _root is None else _root
@@ -64,18 +208,14 @@ def compile_schema(schema, defs=None, _root=None, _seen=0):
     if not isinstance(schema, dict):
         raise SchemaError("schema must be an object")
     n = lambda s: compile_schema(s, defs, root, _seen + 1)          # noqa: E731
+    if "allOf" in schema:
+        return n(_conjunction(schema, root))
     if "$ref" in schema:
         ref = schema["$ref"]
-        if not isinstance(ref, str) or (ref != "#" and not ref.startswith("#/")):
-            raise SchemaError(f"unsupported $ref {ref!r} (local '#/...' only)")
+        target = _resolve(root, ref)
         if defs is not None and ref not in defs:
             defs[ref] = None                                         # placeholder: recursion
-            cur = root
-            for part in ([] if ref == "#" else ref[2:].split("/")):
-                if not isinstance(cur, dict) or part not in cur:
-                    raise SchemaError(f"unresolved $ref {ref!r}")
-                cur = cur[part]
-            defs[ref] = n(cur)
+            defs[ref] = n(target)
         return ("ref", ref)
     if "const" in schema:
         return ("lit", (json.dumps(schema["const"], ensure_ascii=False, separators=(",", ":")),))
@@ -128,6 +268,8 @@ def compile_schema(schema, defs=None, _root=None, _seen=0):
     if t == "array":
         lo = int(schema.get("minItems") or 0)
         hi = schema.get("maxItems")
+        if hi is not None and int(hi) < lo:
+            raise SchemaError("maxItems is under minItems")
         return ("arr", n(schema["items"]) if "items" in schema else ANY, lo, None if hi is None else int(hi))
     if t == "string":
         return ("str",)
@@ -483,14 +625,41 @@ class Machine:
 
 
 # ----------------------------------------------------------------------------------------------------------------- vocabulary
+def _partial_bytes(tokenizer, tok: int, text: str) -> bytes | None:
+    """the bytes of a token whose text is not whole characters (`text` = what it decodes to alone), None where the tokenizer does not name them"""
+    name = getattr(tokenizer, "id_to_token", None) or getattr(tokenizer, "convert_ids_to_tokens", None)     # duck: tokenizer of any library
+    if name is None:
+        return None
+    try:
+        s = name(tok)
+    except Exception:                                                  # noqa: BLE001  (a tokenizer that cannot say: the token stays out)
+        return None
+    if not isinstance(s, str):
+        return None
+    if m := _BYTE_FALLBACK.fullmatch(s):
+        raw = bytes((int(m[1], 16),))
+    elif all(c in _BYTE_OF for c in s):
+        raw = bytes(_BYTE_OF[c] for c in s)
+    else:
+        return None
+    if raw.decode("utf-8", "replace") != text:                         # the string is not the token's bytes in this vocabulary
+        return None
+    try:
+        raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return raw
+    return None                                                        # whole characters: a literal U+FFFD
+
+
 class Vocab:
-    """token id -> text, built once per tokenizer: sorted (text, id) + first-char ranges for fast prefix walks and safe string ids"""
+    """token id -> text, built once per tokenizer: sorted (text, id) + first-char ranges for fast prefix walks and safe string ids.
+    raw = {id: bytes} of the byte tokens (parts of a character)"""
 
     def __init__(self, tokenizer, vocab_size: int, eos_ids):
         self.size = int(vocab_size)
         self.eos = frozenset(int(i) for i in eos_ids)
         special = set(getattr(tokenizer, "all_special_ids", None) or ())      # duck: tokenizer of any library
-        texts = {}
+        texts, raw = {}, {}
         for i in range(self.size):
             if i in self.eos or i in special:
                 continue
@@ -500,7 +669,12 @@ class Vocab:
                 continue
             if t and "\ufffd" not in t:
                 texts[i] = t
+            elif t and (b := _partial_bytes(tokenizer, i, t)) is not None:
+                raw[i] = b
         self.text = texts
+        # only where every continuation byte is a token of its own: a character once begun can then always be finished
+        self.raw = raw if {b[0] for b in raw.values() if len(b) == 1} >= set(range(0x80, 0xC0)) else {}
+        self.raw_sorted = sorted((b, i) for i, b in self.raw.items())
         self.sorted = sorted((t, i) for i, t in texts.items())
         self.keys = [t for t, _ in self.sorted]
         self.by_first = _first_ranges(self.keys)
@@ -511,6 +685,12 @@ class Vocab:
         self.special = [(t, i) for t, i in self.sorted if i not in safe]
         self.special_keys = [t for t, _ in self.special]
         self.special_by_first = _first_ranges(self.special_keys)
+
+
+class Utf8Tail(NamedTuple):
+    """a grammar state inside a character: the automaton state before it and its bytes so far"""
+    state: frozenset
+    tail: bytes
 
 
 class Grammar:
@@ -532,13 +712,15 @@ class Grammar:
                 return hit
         v = self.v
         out = []
-        if self.m.plain_string(state):
-            out.extend(v.safe)
-            self._walk(v.special, v.special_keys, v.special_by_first, 0, len(v.special), 0, "", state, out)
-        else:
-            self._walk(v.sorted, v.keys, v.by_first, 0, len(v.sorted), 0, "", state, out)
-        if self.m.accepting(state):
-            out.extend(v.eos)
+        if type(state) is not Utf8Tail:                              # inside a character only byte tokens can go on
+            if self.m.plain_string(state):
+                out.extend(v.safe)
+                self._walk(v.special, v.special_keys, v.special_by_first, 0, len(v.special), 0, "", state, out)
+            else:
+                self._walk(v.sorted, v.keys, v.by_first, 0, len(v.sorted), 0, "", state, out)
+            if self.m.accepting(state):
+                out.extend(v.eos)
+        self._walk_bytes(0, len(v.raw_sorted), 0, state, out)
         out = sorted(set(out))
         with self.lock:
             self.cache[state] = out
@@ -587,6 +769,36 @@ class Grammar:
                     self._walk(toks, keys, by_first, i, j, depth + 1, prefix + ch, nxt, out)
             i = j
 
+    def _byte(self, state, x: int):
+        """state after one byte of a byte token; None when no allowed character starts with the bytes so far"""
+        base, tail = (state.state, state.tail) if type(state) is Utf8Tail else (state, b"")
+        tail += bytes((x,))
+        try:
+            ch, used = codecs.utf_8_decode(tail, "strict", False)
+        except UnicodeDecodeError:
+            return None
+        if used:
+            return self.m.step(base, ch) or None
+        if tail[0] == 0xED and tail[1:2] >= b"\xa0":                  # a surrogate: the decoder refuses it only at the third byte
+            return None
+        chars = self.m.next_chars(base)                              # None: inside a string, any character
+        if chars is not None and not any(c.encode("utf-8", "surrogatepass").startswith(tail) for c in chars):
+            return None
+        return Utf8Tail(base, tail)
+
+    def _walk_bytes(self, lo, hi, depth, state, out):
+        toks = self.v.raw_sorted
+        while lo < hi and len(toks[lo][0]) == depth:
+            out.append(toks[lo][1])
+            lo += 1
+        while lo < hi:
+            x, j = toks[lo][0][depth], lo + 1
+            while j < hi and toks[j][0][depth] == x:
+                j += 1
+            if (nxt := self._byte(state, x)) is not None:
+                self._walk_bytes(lo, j, depth + 1, nxt, out)
+            lo = j
+
     def cached_mask(self, key, width, build):
         """device mask for key=(state, ...) over `width` logits: build(ids) once per key (dead end: EOS only), bounded cache"""
         with self.lock:
@@ -609,7 +821,15 @@ class Grammar:
         """state after token `tok` (text of every char stepped); None when the token is not allowed"""
         t = self.v.text.get(tok)
         if t is None:
-            return state if tok in self.v.eos else None
+            raw = self.v.raw.get(tok)
+            if raw is None:
+                return state if tok in self.v.eos else None
+            for x in raw:
+                if (state := self._byte(state, x)) is None:
+                    return None
+            return state
+        if type(state) is Utf8Tail:                                  # whole characters cannot finish one
+            return None
         for ch in t:
             state = self.m.step(state, ch)
             if not state:
@@ -619,7 +839,7 @@ class Grammar:
     def accepts(self, state, tok: int):
         """next state when `tok` is strictly allowed in `state` (refuses EOS before the value is complete), else None."""
         if tok in self.v.eos:
-            return state if self.m.accepting(state) else None
+            return state if type(state) is not Utf8Tail and self.m.accepting(state) else None
         return self.advance(state, tok)
 
     def mask(self, state, row):
@@ -864,11 +1084,18 @@ class Constraints:
                 self._grammars.move_to_end(key)
                 return g
         defs = {}
-        root = compile_schema(schema, defs)
-        m = Machine(root, defs)
-        m._concrete(root)                            # a recursive schema without structure fails here, not mid-stream
-        for d in defs.values():
-            m._concrete(d)
+        try:                                         # whatever a client's schema raises is that request's 400
+            root = compile_schema(schema, defs)
+            m = Machine(root, defs)
+            m._concrete(root)                        # a recursive schema without structure fails here, not mid-stream
+            for d in defs.values():
+                m._concrete(d)
+        except SchemaError:
+            raise
+        except RecursionError:
+            raise SchemaError("schema nesting too deep") from None
+        except Exception as exc:                     # noqa: BLE001
+            raise SchemaError(f"cannot compile the schema: {type(exc).__name__}: {exc}") from exc
         g = Grammar(m, self.vocab())
         with self.lock:
             self._grammars[key] = g
@@ -899,19 +1126,36 @@ class Constraints:
         return g
 
     def for_request(self, rf):
-        parsed = parse_response_format(rf)
+        try:
+            parsed = parse_response_format(rf)
+        except RecursionError:
+            raise SchemaError("schema nesting too deep") from None
         return None if parsed is None else self.grammar(*parsed)
 
 
 class ConstrainedPick:
     """the pick of one request under a grammar: pick(row [V] | [1, V]) masks the row by the grammar state, takes argmax (greedy) or the request's own draw, and
-    advances the state. It drafts like any request (verify); no `.dev`: the state needs each token on the host."""
+    advances the state. It drafts like any request (verify); no `.dev`: the state needs each token on the host.
+    A step that raises gives NO_TOKEN and leaves why in sp.fault: Session.push ends this reply alone. Out of device memory goes up (the engine's
+    recovery runs the pick again)."""
 
     def __init__(self, grammar: Grammar, sp, make_pick):
         self.grammar, self.sp, self.box = grammar, sp, {"state": grammar.m.start()}
         self.base = None if sp.greedy else make_pick(sp)
 
+    def _failed(self, exc) -> int:
+        if is_oom(exc) or is_handle_limit(exc):
+            raise exc
+        self.sp.fault = f"{CONSTRAINT_ERROR}: {type(exc).__name__}: {exc}"
+        return NO_TOKEN
+
     def __call__(self, row) -> int:
+        try:
+            return self._pick(row)
+        except Exception as exc:                                        # noqa: BLE001  (one batch step serves every reply)
+            return self._failed(exc)
+
+    def _pick(self, row) -> int:
         vec = row.reshape(-1, row.shape[-1])[-1]
         if self.base is None:
             raw = int(token_argmax(vec))
@@ -925,6 +1169,12 @@ class ConstrainedPick:
         return t
 
     def verify(self, logits, d) -> list:
+        try:
+            return self._verify(logits, d)
+        except Exception as exc:                                        # noqa: BLE001
+            return [self._failed(exc)] + [-1] * len(d)
+
+    def _verify(self, logits, d) -> list:
         """the target's token after each row of [next] + d (host ints): row j is masked by the state after d[:j], so a round emits what one pick a row
         would. Rows past the first draft the grammar refuses are not read: that draft is rejected. The state follows the emitted tokens"""
         g, states = self.grammar, [self.box["state"]]

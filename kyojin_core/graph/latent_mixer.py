@@ -49,7 +49,7 @@ class LatentMixerBlocks:
             k_b, v_b = self.mla_weights(q, n_head, kv_lora, q.reshape(T, -1).shape[1] // n_head - rope_dim, k_b, v_b, kv_b)
         store, roped = self.mla_store(state, pos, kv_lora), not o.POS_CONTIGUOUS
         if roped and rope_dim:                                       # one position per row; else mla_graph ropes at the store's offset
-            kva = o.concat([kva[:, :kv_lora], self.rope_heads(kva[:, kv_lora:], pos, dims=rope_dim, base=rope_base, mode="norm")], -1)
+            kva = o.concat([kva[:, :kv_lora], self.rope_heads(kva[:, kv_lora:kv_lora + rope_dim], pos, dims=rope_dim, base=rope_base, mode="norm")], -1)
         if self.mla_masked and hasattr(allow, "to_dense_mask"):
             allow = allow.to_dense_mask(store.n + T, o.device_of(kva))
         return mla_graph(self.MLA_OPS, q, kva, pos, allow, n_head=n_head, kv_lora=kv_lora, rope_dim=rope_dim, window=window, rope_base=rope_base,

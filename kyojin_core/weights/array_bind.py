@@ -15,7 +15,7 @@ from .pack_descriptor import exl3_ud_prefix
 from .ggml_dequant import bf16_to_f32
 from .formats import (
     BF16_F16_FORMATS, BF16_FMT, BYTE_PAIR_FORMATS, F16_FMT, F32_FMT, FP8_B128, FP8_FMT, FLOAT_FORMATS, FLOAT_OR_FP8_FORMATS, INT_FORMATS,
-    MXFP4_FMT, NVFP4_FMT, Q8_0_FMT, RAW_FP8_FORMATS, fp8_b128_dense_bytes, fp8_b128_f32, is_materialized,
+    MXFP4_FMT, NGRAM_FMT, NVFP4_FMT, Q8_0_FMT, RAW_FP8_FORMATS, fp8_b128_dense_bytes, fp8_b128_f32, is_materialized,
 )
 from .gguf_common import (
     GGUF_FP32_MAX_BYTES, PerExpertStack, SMALL_DENSE_BYTES, _CHUNK_DEQ_BYTES, _DEV_QUANT, _INT_DT, _LazyStackBase, _RowTableBase,
@@ -71,6 +71,8 @@ class RowTable(_RowTableBase):
         return (shp, *self._raw_unique(self._ids(ids).reshape(-1)))
 
     def rows_dev(self, ids, dev):
+        if self.fmt == NGRAM_FMT:
+            return self.ngram_rows(ids, dev)
         o, q = self.kit.o, self.fmt in _DEV_QUANT
         dt = _ROW_DTYPE.get(self.fmt)
         if (dt is None and not q) or self._ssd is None or str(dev).startswith("cpu"):
@@ -85,6 +87,8 @@ class RowTable(_RowTableBase):
         return r[o.put(inv.astype(np.int64).reshape(-1), dev, non_blocking=True)].reshape(*shp, -1)
 
     def rows(self, ids):
+        if self.fmt == NGRAM_FMT:
+            return self.ngram_rows(ids)
         o = self.kit.o
         shp, inv, raw = self._read(ids)
         step = inv.size <= STEP_ROWS
@@ -548,7 +552,7 @@ class PackedArrays(Provider):
 
     def _route_table(self, name: str, t):
         """rows read on demand; a disk table in a packed format stays raw, its reader knows the layout"""
-        return self.kit.RowTable(t) if not getattr(t, "ssd", False) or t.fmt in (BF16_FMT, F16_FMT, F32_FMT) else None
+        return self.kit.RowTable(t) if not getattr(t, "ssd", False) or t.fmt in (BF16_FMT, F16_FMT, F32_FMT, NGRAM_FMT) else None
 
     # ---- quantised linears no torch kernel reads as stored: their exact value once on the host, served as a dense fp16 matrix ----
     def _dense_from(self, name: str, tag: str, w):

@@ -10,6 +10,7 @@ from kyojin_core.backends import caps
 from kyojin_core.graph import vision as _V
 from kyojin_core.graph import vision_towers as T
 from kyojin_core.graph.ops import get_ops
+from kyojin_core.vision.base import drive
 from kyojin_core.vision.vit_config import KINDS, VIT_MODEL_TYPES
 from kyojin_core.weights.ids.traits import ids_implying
 
@@ -96,10 +97,13 @@ class TorchLeaf(T.VisionLeaf):
         """MATH SDPA casts half-precision q/k/v back to fp32 on every query block; cast once before the blocks when flash will not serve `hd`."""
         return "float32" if _VISION_FLASH[0] is not None and not self._flash_width(hd) else self.cd
 
+    def flash(self, q):
+        return bool(self._flash_width(q.shape[-1])) and q.is_cuda and q.dtype in (torch.float16, torch.bfloat16)
+
     def sdpa(self, q, k, v):
         hd = q.shape[-1]
-        to = self._flash_width(hd)
-        if to and q.is_cuda and q.dtype in (torch.float16, torch.bfloat16):
+        if self.flash(q):
+            to = self._flash_width(hd)
             from torch.nn.attention import SDPBackend, sdpa_kernel
             if to > hd:
                 q, k, v = (F.pad(t, (0, to - hd)) for t in (q, k, v))
@@ -125,7 +129,10 @@ class TorchLeaf(T.VisionLeaf):
         self.releaser()()
 
     def residency(self, tree):
-        """every weight moved to the accelerator once when it fits there, else host weights streamed layer by layer"""
+        return drive(self.residency_steps(tree))
+
+    def residency_steps(self, tree):
+        """every weight moved to the accelerator once when it fits there (a yield per layer copied), else host weights streamed layer by layer"""
         move = lambda a: a.to(self.dev)
         if self.dev.type == "cpu":
             return tree, lambda a: a
@@ -133,14 +140,26 @@ class TorchLeaf(T.VisionLeaf):
             free, _ = torch.cuda.mem_get_info(self.dev)
         except Exception:
             free = 0
-        if free <= sum(a.nbytes for a in T._leaves(tree)) + (2 << 30):
+        total = sum(a.nbytes for a in T._leaves(tree))
+        if free <= total + (2 << 30):
             return tree, move
 
         def walk(v):
             if isinstance(v, dict):
                 return {k: walk(a) for k, a in v.items()}
             return type(v)(map(walk, v)) if isinstance(v, (list, tuple)) else move(v)
-        return walk(tree), lambda a: a
+
+        try:
+            placed = {k: walk(v) for k, v in tree.items() if k != "layers"}
+            placed["layers"] = []
+            self.placing = total - sum(a.nbytes for a in T._leaves(placed))
+            for layer in tree.get("layers", ()):
+                placed["layers"].append(walk(layer))
+                self.placing -= sum(a.nbytes for a in T._leaves(layer))
+                yield
+        finally:                                                       # also when the encode is given up half way
+            self.placing = 0
+        return placed, lambda a: a
 
 
 class VitTower(TorchLeaf, T.VitTower):

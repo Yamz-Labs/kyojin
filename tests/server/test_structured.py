@@ -180,14 +180,14 @@ def test_schema_state_cache_reuses_masks():
 
 
 # ------------------------------------------------------------------------------------------------ served end to end (toy model)
-def _served():
+def _served(delay=0.0):
     import threading
 
     from kyojin_core.server import App, make_server
     from kyojin_core.server.batch_engine import BatchGraphEngine
     from tests.server.fakes import ByteTok, FakeFamily
     from tests.server.test_batch_engine import BPool
-    eng = BatchGraphEngine(BPool(4, 0.0), ctx=512, slots=4, log=lambda *a: None)
+    eng = BatchGraphEngine(BPool(4, delay), ctx=512, slots=4, log=lambda *a: None)
     eng.start()
     app = App(eng, ByteTok(), FakeFamily(), "toy", defaults={"temperature": 0.0}, stop_ids={1})
     srv = make_server(app, "127.0.0.1", 0)
@@ -419,3 +419,284 @@ def test_indexed_walk_matches_bruteforce_unicode_anyof_and_reply_shape():
     for rst in (rs.start(), ("start", "<t", 0, True), ("quote", "'")):
         want = sorted(i for i in range(len(toks)) if rs.advance(rst, i) is not None)
         assert rs.allowed(rst) == want
+
+
+# ------------------------------------------------------------------------------------------------ byte tokens (parts of a UTF-8 character)
+class ByteBPE:
+    """a byte-level vocabulary: printable ASCII and a few words as whole tokens, every byte >= 0x80 alone, some merged pieces of characters"""
+
+    def __init__(self, extra=(), fallback=False, continuation=range(0x80, 0xC0)):
+        from kyojin_core.weights.tekken import bytes_to_unicode
+        ascii_ = [c.encode() for c in ' \n{}[]:,"\\-.0123456789abcdefghijklmnopqrstuvwxyz']
+        high = [bytes((b,)) for b in (*continuation, *range(0xC2, 0xF5))]
+        self.bytes = [b"", *ascii_, *high, *extra]
+        b2u = bytes_to_unicode()
+        self.names = ["<eos>"] + ["".join(b2u[x] for x in b) for b in self.bytes[1:]]
+        if fallback:                                             # SentencePiece: a byte that is no character of its own is <0xNN>
+            self.names = [f"<0x{b[0]:02X}>" if len(b) == 1 and b[0] >= 0x80 else n for n, b in zip(self.names, self.bytes)]
+        self.all_special_ids = [EOS]
+
+    def decode(self, ids):
+        return b"".join(self.bytes[i] for i in ids).decode("utf-8", "replace")
+
+    def id_to_token(self, i):
+        return self.names[i]
+
+    def id(self, piece) -> int:
+        return self.bytes.index(piece.encode() if isinstance(piece, str) else piece)
+
+
+def byte_grammar(schema, tok):
+    return Constraints(tok, len(tok.bytes), [EOS]).grammar(json.dumps(schema), schema)
+
+
+def feed(g, state, tok, *pieces):
+    for p in pieces:
+        i = tok.id(p)
+        assert i in g.allowed(state), p
+        state = g.advance(state, i)
+        assert state is not None, p
+    return state
+
+
+@pytest.mark.parametrize("fallback", [False, True])
+def test_a_character_split_over_tokens_is_written_inside_a_string(fallback):
+    tok = ByteBPE(fallback=fallback)
+    g = byte_grammar({"type": "string"}, tok)
+    s = feed(g, g.m.start(), tok, '"')
+    for char in ("🎉", "龘", "é"):
+        raw = char.encode()
+        for n, b in enumerate(raw):
+            s = feed(g, s, tok, bytes((b,)))
+            if n < len(raw) - 1:                                 # inside the character: no quote, no letter, no end
+                ok = g.allowed(s)
+                assert tok.id('"') not in ok and tok.id("a") not in ok and EOS not in ok
+                assert all(0x80 <= tok.bytes[i][0] < 0xC0 for i in ok) and ok
+                assert g.advance(s, tok.id("a")) is None and g.accepts(s, EOS) is None
+    s = feed(g, s, tok, '"')
+    assert g.accepts(s, EOS) is not None
+
+
+def test_byte_tokens_that_carry_more_than_one_character_piece():
+    tok = ByteBPE(extra=(b'\xf0\x9f', b'\x8e\x89"', b'a\xe9\xbe', b'"\xf0'))
+    g = byte_grammar({"type": "string"}, tok)
+    s = feed(g, g.m.start(), tok, '"', b'a\xe9\xbe', b"\x98", b'\xf0\x9f', b'\x8e\x89"')
+    assert g.accepts(s, EOS) is not None
+
+
+@pytest.mark.parametrize("pieces", [(b"\x80",), (b"\xe0", b"\x80"), (b"\xed", b"\xa0"), (b"\xf4", b"\x90"), (b"\xc3", b"\xc3")])
+def test_bytes_that_are_no_utf8_are_never_allowed(pieces):
+    tok = ByteBPE()
+    g = byte_grammar({"type": "string"}, tok)
+    s = feed(g, g.m.start(), tok, '"', *pieces[:-1])
+    assert tok.id(pieces[-1]) not in g.allowed(s) and g.advance(s, tok.id(pieces[-1])) is None
+
+
+def test_byte_tokens_outside_a_string_and_in_a_literal():
+    tok = ByteBPE()
+    g = byte_grammar({"type": "object", "properties": {"n": {"type": "integer"}}, "required": ["n"]}, tok)
+    assert all(tok.bytes[i][0] < 0x80 for i in g.allowed(g.m.start()) if i != EOS)
+    g = byte_grammar({"enum": ["é", "ü!"]}, tok)
+    s = feed(g, g.m.start(), tok, '"', b"\xc3")
+    assert sorted(tok.bytes[i] for i in g.allowed(s)) == [b"\xa9", b"\xbc"]       # only what finishes é or ü
+    s = feed(g, g.m.start(), tok, '"')
+    assert tok.id(b"\xe2") not in g.allowed(s)                                     # no option starts with it
+
+
+def test_random_generation_with_byte_tokens_is_valid_utf8_json():
+    tok = ByteBPE(extra=(b'\xf0\x9f', b'"}'))
+    g = byte_grammar({"type": "object", "properties": {"a": {"type": "string"}, "b": {"enum": ["龘龘", "ok"]}}, "required": ["a", "b"]}, tok)
+    rng, done, multi = random.Random(11), 0, 0
+    high = lambda i: i != EOS and max(tok.bytes[i]) >= 0x80
+    for _ in range(60):
+        state, out = g.m.start(), []
+        for _ in range(300):
+            ids = g.allowed(state)
+            assert ids, "dead end"
+            i = rng.choice([x for x in ids if high(x)] or ids) if rng.random() < 0.4 else rng.choice(ids)
+            if i == EOS:
+                v = json.loads(b"".join(tok.bytes[x] for x in out).decode("utf-8"))
+                assert set(v) == {"a", "b"} and v["b"] in ("龘龘", "ok")
+                done += 1
+                multi += any(ord(c) > 127 for c in v["a"])
+                break
+            out.append(i)
+            state = g.advance(state, i)
+    assert done >= 5 and multi >= 3
+
+
+def test_byte_tokens_stay_out_where_a_character_could_not_be_finished():
+    tok = ByteBPE(continuation=range(0x80, 0xBF))                # one continuation byte is no token
+    assert Vocab(tok, len(tok.bytes), [EOS]).raw == {}
+    plain = Tok()                                                # a tokenizer that does not name its tokens' bytes
+    assert Vocab(plain, len(plain.toks), [EOS]).raw == {}
+
+
+@pytest.mark.parametrize("fallback", [False, True])
+def test_the_byte_tokens_of_a_real_tokenizers_library_vocabulary(tmp_path, fallback):
+    """the assumption the byte reading rests on: the library decodes a lone byte token as these bytes, lossily"""
+    tokenizers = pytest.importorskip("tokenizers")
+    from kyojin_core.server.tok import Tok as ServedTok
+    from kyojin_core.weights.tekken import bytes_to_unicode
+    b2u = bytes_to_unicode()
+    if fallback:
+        vocab = {**{f"<0x{b:02X}>": b for b in range(256)}, '"': 256}
+        tj = tokenizers.Tokenizer(tokenizers.models.BPE(vocab=vocab, merges=[]))
+        tj.decoder = tokenizers.decoders.ByteFallback()
+    else:
+        vocab = {b2u[b]: b for b in range(256)}
+        vocab[b2u[0xF0] + b2u[0x9F]] = 256
+        tj = tokenizers.Tokenizer(tokenizers.models.BPE(vocab=vocab, merges=[]))
+        tj.decoder = tokenizers.decoders.ByteLevel()
+    tj.save(str(tmp_path / "tokenizer.json"))
+    v = Vocab(ServedTok(str(tmp_path)), tj.get_vocab_size(), [])
+    assert {v.raw[b] for b in range(0x80, 0xC0)} == {bytes((b,)) for b in range(0x80, 0xC0)} and v.raw[0xF0] == b"\xf0"
+    if not fallback:
+        assert v.raw[256] == b"\xf0\x9f"
+
+
+# ------------------------------------------------------------------------------------------------ allOf
+def texts(schema, seed=5, n=60):
+    g, tok = build(schema)
+    rng = random.Random(seed)
+    got = [json.loads(t) for t in (walk(g, tok, rng) for _ in range(n)) if t is not None]
+    assert len(got) >= 5
+    return got
+
+
+def test_all_of_extends_a_referenced_base():
+    schema = {"$defs": {"base": {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]}},
+              "allOf": [{"$ref": "#/$defs/base"}, {"properties": {"age": {"type": "integer"}}, "required": ["age"]}]}
+    for v in texts(schema):
+        assert set(v) == {"name", "age"} and isinstance(v["name"], str) and type(v["age"]) is int
+
+
+def test_all_of_intersects_the_keys_both_schemas_constrain():
+    schema = {"type": "object", "properties": {"k": {"type": "number"}, "e": {"enum": ["a", 1, "b", None]}}, "required": ["k", "e"],
+              "allOf": [{"properties": {"k": {"type": "integer"}, "e": {"type": "string"}}}, {"properties": {"e": {"enum": ["b", 1]}}}]}
+    for v in texts(schema):
+        assert type(v["k"]) is int and v["e"] == "b"
+
+
+def test_all_of_arrays_and_any_of_inside_it():
+    for v in texts({"allOf": [{"type": "array", "items": {"type": "integer"}, "minItems": 1}, {"maxItems": 3, "minItems": 2}]}):
+        assert 2 <= len(v) <= 3 and all(type(x) is int for x in v)
+    got = texts({"allOf": [{"type": "object", "properties": {"t": {"type": "boolean"}}, "required": ["t"]},
+                           {"anyOf": [{"properties": {"x": {"enum": [1]}}, "required": ["x"]}, {"properties": {"y": {"enum": [2]}}, "required": ["y"]}]}]})
+    assert {frozenset(v) for v in got} == {frozenset("tx"), frozenset("ty")}
+
+
+def test_all_of_a_closed_schema_closes_the_keys_for_the_others():
+    closed = {"type": "object", "properties": {"a": {"enum": [1]}}, "required": ["a"], "additionalProperties": False}
+    for v in texts({"allOf": [closed, {"properties": {"b": {"type": "string"}}}]}):
+        assert v == {"a": 1}
+    g, tok = build({"allOf": [{"type": ["object", "null"]}, {"properties": {"a": {"enum": [1]}}, "additionalProperties": False}, {"required": ["b"]}]})
+    assert {walk(g, tok, random.Random(i)).strip() for i in range(20)} == {"null"}       # b is required and forbidden: only null is left
+
+
+@pytest.mark.parametrize("schema", [
+    {"allOf": [{"type": "string"}, {"type": "integer"}]},
+    {"allOf": [{"enum": [1]}, {"enum": [2]}]},
+    {"allOf": [{"type": "object", "properties": {}, "additionalProperties": False}, {"type": "object", "required": ["a"]}]},
+    {"allOf": [False]},
+    {"allOf": []},
+    {"allOf": "x"},
+    {"$defs": {"r": {"allOf": [{"$ref": "#/$defs/r"}]}}, "$ref": "#/$defs/r"},
+    {"allOf": [{"anyOf": [{"type": "integer"}, {"type": "string"}]}] * 8},
+    {"type": "array", "minItems": "many"},
+    {"type": "array", "maxItems": [1]},
+    {"type": "array", "minItems": 3, "maxItems": 1},
+])
+def test_a_schema_that_cannot_be_compiled_is_a_schema_error(schema):
+    tok = Tok()
+    with pytest.raises(SchemaError):
+        Constraints(tok, len(tok.toks), [EOS]).for_request({"type": "json_schema", "json_schema": {"schema": schema}})
+
+
+def test_a_schema_nested_past_the_recursion_limit_is_a_schema_error():
+    schema = {"type": "string"}
+    for _ in range(20000):
+        schema = {"type": "array", "items": schema}
+    tok = Tok()
+    with pytest.raises(SchemaError):
+        Constraints(tok, len(tok.toks), [EOS]).for_request({"type": "json_schema", "json_schema": {"schema": schema}})
+
+
+# ------------------------------------------------------------------------------------------------ a step that fails ends its own reply
+def test_a_pick_that_raises_gives_no_token_and_says_why_but_out_of_memory_goes_up(monkeypatch):
+    torch = pytest.importorskip("torch")
+    from kyojin_core.graph.token_guard import NO_TOKEN
+    from kyojin_core.server.graph_engine import make_pick
+    g, tok = build({"type": "boolean"})
+    row = torch.zeros(len(tok.toks))
+    for sp in (Sampling(), Sampling(temperature=0.8, seed=1)):
+        p = constrained_pick(g, sp, make_pick)
+        boom = [KeyError("boom")]
+
+        def fail(*a, **k):
+            raise boom[0]
+        monkeypatch.setattr(g, "accepts", fail)
+        monkeypatch.setattr(g, "mask", fail)
+        assert p(row) == NO_TOKEN and sp.fault == "output constraint failed: KeyError: 'boom'"
+        assert p.verify(row.expand(3, -1), [1, 2]) == [NO_TOKEN, -1, -1]
+        boom[0] = RuntimeError("CUDA out of memory")
+        with pytest.raises(RuntimeError, match="out of memory"):
+            p(row)
+        with pytest.raises(RuntimeError, match="out of memory"):
+            p.verify(row.expand(3, -1), [1, 2])
+        monkeypatch.undo()
+
+
+@pytest.mark.parametrize("temperature", [0.0, 0.7])
+def test_served_a_failing_grammar_step_ends_that_request_alone(monkeypatch, temperature):
+    pytest.importorskip("torch")
+    import threading
+    import time
+
+    from tests.server.test_graph_engine import call
+    poisoned = ("lit", ('"ABCDEFG"',))
+    for name in ("accepts", "mask"):
+        real = getattr(Grammar, name)
+
+        def step(self, state, arg, _real=real):
+            if getattr(self.m, "root", None) == poisoned and state != self.m.start():
+                raise KeyError("boom")                           # after the first token: a failure in the middle of the batch
+            return _real(self, state, arg)
+        monkeypatch.setattr(Grammar, name, step)
+    eng, srv, url = _served(delay=0.02)                          # a step takes time: the requests share batches
+    try:
+        out = {}
+
+        def one(i, values, **kw):
+            rf = {"type": "json_schema", "json_schema": {"schema": {"enum": values}}}
+            out[i] = call(url, {"messages": [{"role": "user", "content": "go"}], "max_tokens": 60, "response_format": rf,
+                                "temperature": temperature, "seed": 3, **kw})
+        for stream in (False, True):
+            out.clear()
+            eng.pool.batches.clear()
+            siblings = [["AB" * 20], ["CD" * 20], ["EF" * 20]]
+            ts = [threading.Thread(target=one, args=(i, v)) for i, v in enumerate(siblings)]
+            [t.start() for t in ts]
+            end = time.monotonic() + 30
+            while 3 not in eng.pool.batches and time.monotonic() < end:       # the three are decoding together
+                time.sleep(0.005)
+            ts.append(threading.Thread(target=one, args=("bad", ["ABCDEFG"]), kwargs={"stream": stream}))
+            ts[-1].start()
+            [t.join(60) for t in ts]
+            assert 4 in eng.pool.batches                         # the failing one joined their batch
+            code, raw = out["bad"]
+            if stream:
+                assert code == 200 and b"output constraint failed: KeyError" in raw and b"[DONE]" in raw
+            else:
+                assert code == 400 and "output constraint failed: KeyError" in json.loads(raw)["error"]["message"]
+            for i, values in enumerate(siblings):
+                c, r = out[i]
+                assert c == 200
+                ch = json.loads(r)["choices"][0]
+                assert json.loads(ch["message"]["content"]) == values[0] and ch["finish_reason"] == "stop"
+        one("after", ["GG"])                                     # the engine serves on
+        assert out["after"][0] == 200
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        eng.stop()

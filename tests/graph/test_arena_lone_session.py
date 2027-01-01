@@ -79,6 +79,21 @@ def test_warm_wave_hands_the_solo_session_back(monkeypatch):
     assert ar.views == {} and ar.free == [0] and warmed == ["graphs", "stream"]
 
 
+def test_a_warm_up_reply_teaches_the_pass_prices_nothing(monkeypatch):
+    from kyojin_core.spec.policy import CostModel
+
+    pool = _pool()
+    cost = pool.__dict__["_pass_cost"] = CostModel()
+    cost.seed({1: 0.021, 4: 0.022, 16: 0.024})                                  # what the warm-up timed
+    was = cost.to_dict()
+    pool.stream = lambda sid, ids, n: cost.obs_verify(16, 36.0)                 # the first drafted pass of a server: cold
+    eng = _engine(monkeypatch, pool)
+    eng.sid, eng.warm_ids = 1, [1, 2]
+    eng._warm_reply()
+    assert cost.to_dict() == was and cost.seeded == {1, 4, 16}
+    assert pool.__dict__["_pass_cost"] is cost                                  # the decoders hold this object
+
+
 def test_a_drafting_pool_keeps_plain_arena_when_spec_rounds_are_off(monkeypatch):
     from kyojin_core.graph import arena
 

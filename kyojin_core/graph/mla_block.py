@@ -96,8 +96,9 @@ def verify_flags(cache, layer_idx: int, start_pos: int, seqlen: int, batch: int)
     if layer_idx != 0:
         return
     lv = getattr(cache, "_light_verify", False)
+    cache._rewound_snap_id = None              # a new pass: "already rewound" is an id(), which a later snapshot can get again
     if 2 <= seqlen <= 8 or (lv and 1 <= seqlen <= 8):
-        cache._verify_p0, cache._verify_M, cache._rewound_snap_id = start_pos, seqlen, None
+        cache._verify_p0, cache._verify_M = start_pos, seqlen
         if lv:
             cache.record_light_verify(start_pos, seqlen, batch)
             cache._light_verify = False

@@ -101,7 +101,7 @@ def test_input_forms_and_lead_messages():
 def test_late_developer_message_renders_on_every_family(fid):
     app = _app(_family(fid))
     chat = _chat([_msg("developer", "D1"), _msg("developer", "D2"), _msg("user", "U"), _msg("assistant", "A", "output_text"), _msg("developer", "LATE"), _msg("user", "V")], app)
-    assert chat["messages"][3]["role"] == ("user" if fid == "qwen" else "system")          # its template takes a system message first or not at all
+    assert chat["messages"][3]["role"] == "system"                                       # where the template refuses one, render merges it
     prompt = app.render(chat).prompt
     assert all(t in prompt for t in ("D1", "D2", "LATE"))
 

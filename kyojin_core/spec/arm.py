@@ -104,12 +104,13 @@ def controlled(pick, dr=None) -> bool:
     """may the measured controller drive this request: greedy, or sampled with the exact accept rule (sampler.sampled_spec: no penalties, no grammar).
     A seed too: its text does not depend on what is drafted (sampler.Pick.ahead). A penalized request keeps the fixed depth (it drafts, but the controller
     was never measured with the host rule its rows take). So does a sampled request on a block drafter `dr`:
-    served on a 15-draft block, the measured depth lost 30 % of an edit's decode rate against the fixed block"""
+    served on a 15-draft block, the measured depth lost 30 % of an edit's decode rate against the fixed block. Not where the head cannot rank its drafts
+    with the request's noise (`ranks` False): its deep drafts miss (7-draft block on MLX, fixed 4: 26 % accepted, 44 / 50 tok/s; measured depth 51 / 57)"""
     from .sampler import sampled_spec
     if pick is None:
         return True
     from .policy import _drafter_block
-    return sampled_spec(pick) and not getattr(pick.sp, "penalized", False) and not _drafter_block(dr)
+    return sampled_spec(pick) and not getattr(pick.sp, "penalized", False) and not (_drafter_block(dr) and getattr(getattr(dr, "head", None), "ranks", True))
 
 
 def spec_controller(dr, cap: int, cost, key, pick=None, *, conf: bool = True, head_depth: int = 1, clock=None):

@@ -1,6 +1,7 @@
 """graph_decode_ops.capture_into keeps the Python gc off for the whole capture (ctx.__enter__ .. capture_end) and restores the caller's gc state after it,
 on success and on every failure path. A gc pass inside a capture can free a cycle that holds an older CUDAGraph, whose CUDAGraph::reset then
 invalidates the capture in progress ('operation not permitted when stream is capturing (function reset)'). CPU: the CUDA calls are faked."""
+import contextlib
 import gc
 
 import pytest
@@ -79,14 +80,7 @@ def test_a_caller_disabled_gc_stays_disabled(fake_cuda):
 
 
 def test_gc_check_catches_a_capture_without_gc_off(fake_cuda, monkeypatch):
-    class _NoOffGc:                                                          # mutation: the pre-fix capture_into (gc left on)
-        isenabled = staticmethod(gc.isenabled)
-        enable = staticmethod(gc.enable)
-
-        @staticmethod
-        def disable():
-            pass
-    monkeypatch.setattr(R, "gc", _NoOffGc)
+    monkeypatch.setattr(R, "no_gc", contextlib.nullcontext)                   # mutation: the pre-fix capture_into (gc left on)
     gc.enable()
     _, seen = _capture(_G(), lambda: "out")
     assert seen == [True]

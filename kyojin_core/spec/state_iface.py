@@ -1191,7 +1191,7 @@ def restore_states(states: Dict[str, object], snaps: Dict[str, object]) -> None:
 RING_MARGIN = 16                                                      # rows a verify call may have written past the session position (rejected drafts)
 _N_KINDS = ("append_kv", "static_kv", "packed_kv", "tq_kv")             # tq_kv (kv/tq_static.py): n moves, its fp16 ring is refilled from the pool
 _REF_KINDS = ("cat_kv", "swa_ring_pool", "ref_kv")
-_INPLACE_KINDS = ("gdn_recurrent", "recurrent", "kda_recurrent")
+_INPLACE_KINDS = ("gdn_recurrent", "recurrent", "kda_recurrent", "gdp_recurrent")
 
 
 def _ring_slack(st):

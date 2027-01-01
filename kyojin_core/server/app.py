@@ -331,6 +331,11 @@ class _Locked:
         with self._lock:
             return self._tk.decode(ids)
 
+    def id_to_token(self, i):
+        name = getattr(self._tk, "id_to_token", None) or self._tk.convert_ids_to_tokens     # duck: tokenizer of any library
+        with self._lock:
+            return name(i)
+
     def __getattr__(self, name):
         return getattr(self._tk, name)
 

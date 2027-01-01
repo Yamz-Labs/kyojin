@@ -52,7 +52,8 @@ def source_hash(pkg: Path = PKG) -> str:
     files += [p for p in (pkg / "ext" / "ck_fmha").glob("*") if p.suffix in (".sh", ".cpp")]        # libckmla.so
     for p in csrc.rglob("*"):
         rel = p.relative_to(csrc)
-        generated = p.stem.endswith("_hip") or ("hip" in rel.parts[1:-1])
+        renamed = "hip" in p.name and p.with_name(p.name.replace("hip", "cuda")).is_file()   # hip_drv.h next to cuda_drv.h
+        generated = p.stem.endswith("_hip") or ("hip" in rel.parts[1:-1]) or renamed
         if p.suffix in _SOURCE_SUFFIXES and not generated:
             files.append(p)
     h = hashlib.sha256()

@@ -131,6 +131,18 @@ def test_the_source_hash_covers_the_kernels_and_not_what_a_rocm_build_generates(
     assert prebuilt.source_hash(pkg) != before
 
 
+def test_the_source_hash_skips_the_hipify_copy_of_a_cuda_file_and_keeps_a_hip_file_of_its_own(tmp_path):
+    pkg = tmp_path / "pkg"
+    for rel in ("ext/build.py", "ext/jit.py", "ext/csrc/cuda_drv.h", "ext/csrc/hip/hip_mma.cuh"):
+        (pkg / rel).parent.mkdir(parents=True, exist_ok=True)
+        (pkg / rel).write_text(rel)
+    before = prebuilt.source_hash(pkg)
+    (pkg / "ext/csrc/hip_drv.h").write_text("generated")                 # what a ROCm build leaves beside cuda_drv.h
+    assert prebuilt.source_hash(pkg) == before
+    (pkg / "ext/csrc/hip_only.h").write_text("written by hand")          # no cuda twin: a source
+    assert prebuilt.source_hash(pkg) != before
+
+
 def test_the_command_says_why_and_leaves_the_compile_to_the_installer(tmp_path, capsys, monkeypatch):
     monkeypatch.setattr(prebuilt, "runtime_tag", lambda: "cuda")
     monkeypatch.setattr(prebuilt, "this_gpu", lambda: "sm_89")

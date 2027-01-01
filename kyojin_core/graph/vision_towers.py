@@ -16,7 +16,7 @@ from kyojin_core.graph import block_math as BM
 from kyojin_core.graph import vision as V
 from kyojin_core.vision import halfrope_prep as _hp
 from kyojin_core.vision import pixtral_prep, pixtral_table, vit_common as _vc
-from kyojin_core.vision.base import Prepared, VisionError, VisionOut, pack_config, register  # noqa: F401  (register: for the leaf modules)
+from kyojin_core.vision.base import Prepared, VisionError, VisionOut, drive, pack_config, register  # noqa: F401  (register: for the leaf modules)
 from kyojin_core.vision.tables import KeyTable, open_vision_set, require_readable, sidecar_files
 
 
@@ -50,6 +50,7 @@ class VisionLeaf:
       vit_dtype(cfg) / merger_dtype() / weight(a) / bias(a)   dtypes of the towers' operands
     The defaults below are the behaviour of a lazy unified-memory device; an accelerator overrides tick / residency / free."""
     dev = None
+    placing = 0                          # bytes a residency_steps() under way has still to copy to the device
 
     def trig(self, ang):
         a = self.host(ang)
@@ -60,6 +61,10 @@ class VisionLeaf:
 
     def sdpa(self, q, k, v):
         return self.o.sdpa(q, k, v, scale=q.shape[-1] ** -0.5)
+
+    def flash(self, q):
+        """True when sdpa() serves these queries without materializing a score matrix"""
+        return False
 
     def f32(self, a):
         return self.place(a, "float32")
@@ -92,6 +97,11 @@ class VisionLeaf:
         """(weights as they stay resident, mover applied to each before use)"""
         self.tick(*_leaves(tree))
         return tree, lambda a: a
+
+    def residency_steps(self, tree):
+        """residency() as a generator: a backend that copies the weights yields between two layers"""
+        return self.residency(tree)
+        yield                                                          # never reached: it makes this a generator
 
 
 class Lin:
@@ -348,15 +358,18 @@ class WindowTower(V.Stepped):
         self.cfg = _vc.parse_rope2d_window_config(cfg, vc)
         self.pp = _vc.rope2d_window_preprocess(self.base, vc)
 
-    def _host(self) -> dict:
-        """the decoded host weights, read from the pack when a placement needs them"""
+    def _host_steps(self):
+        """the decoded host weights, read from the pack when a placement needs them; a yield per layer decoded"""
         if self._hw is None:
             infos, opened = open_vision_set(self.base)
             try:
-                self._hw = _vc.load_rope2d_window_weights_np(_vc.filter_vision_infos(infos), self.cfg)
+                self._hw = yield from _vc.rope2d_window_weight_steps(_vc.filter_vision_infos(infos), self.cfg)
             finally:
                 del opened
         return self._hw
+
+    def _host(self) -> dict:
+        return drive(self._host_steps())
 
     def _weights(self) -> dict:
         """host arrays of the decoded weights (matrices: BF16 bit patterns; 1-D: norms stay fp32, projection biases in bias() dtype)"""
@@ -379,11 +392,28 @@ class WindowTower(V.Stepped):
         _, gh, gw = _vc.check_still_grid(prepared.grid_thw, c["merge"])
         if prepared.pixels.shape[0] != gh * gw:
             raise VisionError(f"{prepared.pixels.shape[0]} patches for grid {(gh, gw)}")
-        if self._m is None:
-            self._m, self.to_dev = self.residency(self._weights())
+        if self._m is None:                                             # in steps too: whole, it held every decoder for seconds
+            yield from self._host_steps()
+            self._m, self.to_dev = yield from self.residency_steps(self._weights())
         rows = yield from V.window_tower_steps(self, prepared.pixels, self._m, c, gh, gw, int(c["side"]))
         self.tick(rows)
         return _vc.vision_out(rows, prepared)
+
+    def placed_bytes(self) -> int:
+        """the device bytes of the decoded matrices (2 bytes a value; the vectors are noise beside them)"""
+        c = self.cfg
+        h, m, ph = c["hidden"], c["inter"], c["proj_hidden"]
+        layers = c["n_layers"] * (4 * h * h + 2 * h * m)
+        rest = h * c["temporal"] * 3 * c["patch"] ** 2 + c["side"] ** 2 * h + ph * (c["adapter_in"] + ph + c["text_hidden"])
+        return 2 * (layers + rest)
+
+    def first_encode_bytes(self, patches: int) -> int:
+        """what an encode needs before one was measured: two fp32 copies of each patch at its widest, the score blocks, and the weights still
+        to place. A tower that DROPS needs one layer of them: where the rest does not fit it streams them (residency), so nothing is evicted
+        for it."""
+        c = self.cfg
+        weights = 0 if self._m is not None else self.placed_bytes() // c["n_layers"] if self.DROPS else self.placed_bytes()
+        return weights + patches * (c["hidden"] + c["inter"]) * 8 + 4 * V._SCORE_ELEMS
 
     def release(self) -> None:
         if self.DROPS:

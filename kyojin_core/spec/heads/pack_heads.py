@@ -56,7 +56,9 @@ class BoundHead:
 
     def arm(self, stepper):
         """a fresh drafter on a stepper"""
-        stepper.drafter = self.new()
+        stepper.drafter = dr = self.new()
+        if (attach := getattr(dr, "attach_trunk", None)) is not None:    # a drafter that reads its own session's K/V
+            attach(stepper.ex)
         stepper.spec_depth, stepper.spec_depth_fixed, stepper.tap_window = self.depth, self.depth_fixed, self.window
         return stepper
 
@@ -120,10 +122,10 @@ def own_head(t: Target, cfg: dict) -> BoundHead | None:
 
 
 def shared_kv_head(t: Target, cfg: dict) -> BoundHead | None:
-    """the block drafter that reads the target's own latent MLA K/V (spec/heads/shared_kv): torch graph packs, anchor-sampled blocks only"""
+    """the block drafter that reads the target's own latent MLA K/V (spec/heads/shared_kv): anchor-sampled blocks only"""
     from functools import partial
     from kyojin_core.spec.heads.shared_kv import KEEP, SharedKvDrafter, SharedKvHead
-    if t.kind != "torch" or not cfg.get("draft.from_anchor") or not has_values(t.graph, ("hidden",)):
+    if not cfg.get("draft.from_anchor") or not has_values(t.graph, ("hidden",)):
         return None
     h = SharedKvHead(cfg, t.weights, kind=t.kind, be=t.backend)
     d = min(_depth(4), h.block)

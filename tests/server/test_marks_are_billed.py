@@ -91,6 +91,12 @@ def test_a_recurrent_state_is_billed_before_its_first_mark():
     assert SI.marks_due([10, 20], 30, {}, 400) == 800
 
 
+def test_a_gated_recurrent_state_is_billed_too():
+    """its marks copy hist and S like any recurrent slot's: left out of the count, admission gave that memory away twice"""
+    sess = {"ex": NS(state={"r": {"hist": torch.zeros(1, 60), "S": torch.zeros(1, 40), "_gdp": True}}), "pos": 0}
+    assert SI._kind_of(sess["ex"].state["r"]).name == "gdp_recurrent" and session_marks(sess) == (0, 400, {})
+
+
 def _admission(monkeypatch, eng, free):
     _exact_kv_rows(monkeypatch)
     for name, fn in (("is_available", lambda: True), ("mem_get_info", lambda *a: (free["b"], 24 << 30)), ("memory_reserved", lambda *a: 0),

@@ -387,3 +387,46 @@ def test_a_gap_no_token_went_through_keeps_the_drafter(monkeypatch):
     host = SimpleNamespace(engine=SimpleNamespace(stats={}))
     assert LSM.MlxLaneStore(host).resync([ln]) is True
     assert ln.dr is dr and spec == [ln.st] and cleared == [True]
+
+
+def test_a_lone_lane_without_taps_drafts_again_when_it_joins_a_batch(monkeypatch):
+    """A lone lane ran plain (no taps), then others arrived: its tap tail ends at the prompt. A head that joins at any row (cold_start) is armed with
+    an empty context at the next row, the verify rows fill it, and a plain round before the first one keeps it; any other head stays plain."""
+    from types import SimpleNamespace as NS
+    from kyojin_core.backends import lane_store_mlx as LSM
+    from kyojin_core.engine.state_iface import DraftHeadIface
+    from kyojin_core.spec.heads.context_drafter import ContextDrafter
+
+    class FakeHead(DraftHeadIface):
+        OPS, depth, drafter_name = "mlx", 3, "block"
+        new_state = staticmethod(lambda: NS(n_ctx=0))
+        clear = staticmethod(lambda st: setattr(st, "n_ctx", 0))
+
+        def observe(self, st, taps, pos0=None):
+            p0 = st.n_ctx if pos0 is None else int(pos0)
+            assert p0 == st.n_ctx or st.n_ctx == 0, ("context gap", st.n_ctx, pos0)
+            st.n_ctx = p0 + len(taps)
+
+    def lane(dr, fed_n):
+        s = NS(ids=list(range(50)), vl=None)
+        return NS(st=NS(drafter=dr, snapshot=lambda: {"k": 1}), spec=True, pk=None, s=s, fed=list(range(fed_n)), nxt=fed_n, pc_key=None,
+                  tt=(0, [np.zeros(50, dtype=np.int64)], 50), dr=None, dr_gap0=None, dr_next=None, dr_snap=None, dr_snap_b=0, gap_clear=lambda: None)
+
+    stats = {"batch_spec_no_taps": 0, "batch_spec_dropped": 0}
+    wave = NS(spec=True, engine=NS(stats=stats, _snap_budget_bytes=None), ME=NS(_snap_parts=lambda snap: {0: 1}), _pipe=None, win=8,
+              _lanes=lambda: [])
+
+    dr = ContextDrafter(FakeHead())
+    ln = lane(dr, 60)
+    MB.Wave.arm(wave, ln)
+    assert ln.dr is dr and ln.tt is None and dr.state.n_ctx == 60 and dr.ids == ln.fed and stats["batch_spec_no_taps"] == 0
+    dr.push([ln.nxt])
+    assert dr.pending() == 60                                    # in step: the next verify round drafts
+    LSM.MlxLaneStore(wave).gap_open(ln)                          # ... unless a plain round comes first: the gap starts at the join
+    assert ln.dr is dr and ln.dr_gap0 == 60 and stats["batch_spec_dropped"] == 0
+    dr.feed(np.zeros(1, dtype=np.int64))
+    assert dr.state.n_ctx == 61
+
+    ln = lane(Drafter(), 60)                                     # a head that cannot join at a row
+    MB.Wave.arm(wave, ln)
+    assert ln.dr is None and stats["batch_spec_no_taps"] == 1

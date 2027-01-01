@@ -381,7 +381,8 @@ def _bind_drafter(pack, cfg, g, be_shared, W, cap, log=print, kinds=None, load=N
     from kyojin_core.spec.heads.pack_heads import BoundHead, Target
     from kyojin_core.spec.heads.rnn_head_cfg import head_config, mtp_cfg
     hc = head_config(cfg)
-    cfg = hc if mtp_cfg(hc) else cfg                             # a GGUF pack declares its head file in the tokenizer's config.json
+    built = getattr(g, "config", None) or {}                     # a drafter over the target's own K/V: its keys are the builder's
+    cfg = built if built.get("draft.kv_layers") else hc if mtp_cfg(hc) else cfg      # a GGUF pack declares its head file in the tokenizer's config.json
     t = Target("mlx", g, be_shared, W, new_state_fixed(cap), cap, dirs=(pack,), load=load or W)
     b, kind = binder.find_head(cfg, binder.pack_dir_of(pack), target=t, kinds=kinds or binder.KINDS, log=log) or (None, None)
     if isinstance(b, tuple):                                     # a drafter without a head to arm: copies, or one plugged in by register_head

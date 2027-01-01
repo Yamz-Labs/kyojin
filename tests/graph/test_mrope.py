@@ -246,3 +246,22 @@ def test_run_batch_and_mix_decode_per_session_delta():
         assert be.rope[-1].tolist() == [3, 4, 10, 11, 12]                                            # the buffer follows the sessions
     plain = MixGraphDecode([Executor(tiny_graph(conf), Rec(), lambda n: None, new_state=lambda s, spec: {})], [1], device="cpu")
     assert not plain._rd.on and plain._rd.feed(torch.zeros(1)) == {}                                 # no rope_pos input: off
+
+
+def test_key_ins_and_mla_slice_padded_kv_a():
+    """EXL3 pads kv_a_proj_with_mqa to a multiple of 128 columns: trailing padding must never shift mRoPE or MLA keys."""
+    g = torch.Generator().manual_seed(5)
+    T, H, nope, R, P = 6, 2, 16, 32, 16
+    kv_exact = torch.randn(T, R + P, generator=g)
+    kv_pad = torch.cat([kv_exact, torch.full((T, 64), 99.0)], dim=-1)
+    q = torch.randn(T, H * (nope + P), generator=g)
+    pos, rpos = torch.arange(T), torch.arange(T) + 7
+    node = Node("a", "attn_mla", ("q", "kva", "pos"), ("y",), {"kv_lora": R, "rope_dim": P, "rope_base": 1e4})
+    got_exact = M.key_ins(node, [q, kv_exact, pos], rpos)[1]
+    got_pad = M.key_ins(node, [q, kv_pad, pos], rpos)[1]
+    assert got_pad.shape == (T, R + P) and torch.equal(got_pad, got_exact)
+    k_b, v_b = torch.randn(H, R, nope, generator=g), torch.randn(H, nope, R, generator=g)
+    be = TorchRef("cpu")
+    y_exact = be.attn_mla(q, kv_exact, pos, n_head=H, kv_lora=R, rope_dim=P, window=0, k_b=k_b, v_b=v_b, state={})
+    y_pad = be.attn_mla(q, kv_pad, pos, n_head=H, kv_lora=R, rope_dim=P, window=0, k_b=k_b, v_b=v_b, state={})
+    assert torch.equal(y_pad, y_exact)

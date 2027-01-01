@@ -8,6 +8,7 @@ import time
 
 from kyojin_core.engine.lanes import is_oom
 from kyojin_core.engine.runtime_iface import array_device, array_dtype, array_ndim, array_to_device, is_array
+from kyojin_core.engine.state_cut import snap_half
 from kyojin_core.kv.live import copy_rows
 
 _UNSET = object()
@@ -608,7 +609,8 @@ def pool_restore(disk, pool, sid: int, ids, reached: int, log=None, rope_delta: 
                 why = "the head refused the checkpoint"
             disk.stats["drafter_restored" if ok else "drafter_lost"] = disk.stats.get("drafter_restored" if ok else "drafter_lost", 0) + 1
             if not ok and disk.stats["drafter_lost"] == 1:
-                (log or disk.log)(f"kv-disk: draft head not restored at {n} ({why}): this request decodes without speculation")
+                (log or disk.log)(f"{getattr(disk, 'label', 'kv-disk')}: draft head not restored at {n} ({why}): the conversation is restored; "
+                                  "it drafts only if a head can start without that saved context")
         return True
 
     def reset() -> None:
@@ -628,6 +630,8 @@ def pool_restore(disk, pool, sid: int, ids, reached: int, log=None, rope_delta: 
 
 def mlx_dump(snapshot, tap_tail=None):
     """an MLX Stepper snapshot ((state_snap, n), see backends/mlx_stepper.py) -> tree (arrays stay mx.array: immutable values)"""
+    if snap_half(snapshot):                                            # a file has no half-read mark: it would come back as a whole state
+        return None, None
     state_snap, n = snapshot[:2]                                       # (the cuts of a live state are not written: a file is one row)
     tree = {"state": {k: [kind, val] for k, (kind, val) in state_snap.items()}, "n": int(n)}
     return tree, tap_tail

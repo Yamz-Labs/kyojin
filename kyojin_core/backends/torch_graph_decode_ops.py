@@ -7,6 +7,7 @@ import torch
 
 from kyojin_core.backends import caps
 from kyojin_core.backends.torch_side_queue import unwind
+from kyojin_core.engine.gc_gate import no_gc
 from kyojin_core.engine.graph_decode_inputs import DecodeInputs, StageRows as StageMixin  # noqa: F401
 from kyojin_core.graph.linear_merge_run import StackGroup
 from kyojin_core.graph.ops import get_ops
@@ -44,7 +45,7 @@ def reset_generator_capture():
     an empty capture that succeeds runs prologue + epilogue on the registered generator and leaves it out of capture mode (torch 2.10 sm_86)."""
     try:
         g = torch.cuda.CUDAGraph()
-        with torch.cuda.graph(g):
+        with no_gc(), torch.cuda.graph(g):
             pass
         del g
     except Exception as e:                                            # noqa: BLE001 - reported; random ops may then fail in this process

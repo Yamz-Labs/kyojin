@@ -7,6 +7,7 @@ wrong 0 of 240 with an SDMA queue, 12 of 68 without. SDMA=0, 8 at once: the runt
 copy 0 of 80. One process alone with SDMA=0: 2 of 6665 copies. No runtime setting tried cured it.
 Here a copy goes through two pinned buffers of our own, by turns, and a buffer is used again only when the card has finished with it.
 Smaller copies and pinned memory keep torch's own path, so a step pays nothing.
+A non_blocking copy of a small pageable tensor goes through pinned memory on every card (pinned()).
 The host half of a piece is a plain memmove on the calling thread: torch's copy_ hands it to the OpenMP pool, and waking that pool cost 5-6 ms a
 piece (32 threads; memmove of 4 MiB: 0.06 ms), 1 s to park a conversation of many small state tensors."""
 from __future__ import annotations
@@ -128,10 +129,23 @@ def staged(x, dev, non_blocking: bool = False):
     return None
 
 
+def pinned(x, dev):
+    """the source of a copy to a card that must not wait: a small pageable tensor in pinned memory, anything else as it is. From pageable memory the
+    runtime first waits for all the stream holds. The block is of torch's caching host allocator: the non_blocking copy records its stream on it, and it
+    is handed out again only after the card has read it. So each copy takes its own block and none is held here."""
+    if not isinstance(x, torch.Tensor) or x.device.type != "cpu" or not caps.on_accel(dev) or x.nbytes > PIECE or x.is_pinned() or caps.capturing():
+        return x
+    y = torch.empty(x.shape, dtype=x.dtype, pin_memory=True)
+    into(y, x)
+    return y
+
+
 def move(x, dev, non_blocking: bool = False):
     """x.to(dev), exact on every card"""
     y = staged(x, dev, non_blocking)
-    return x.to(dev, non_blocking=non_blocking) if y is None else y
+    if y is not None:
+        return y
+    return (pinned(x, dev) if non_blocking else x).to(dev, non_blocking=non_blocking)
 
 
 def own_host(x):

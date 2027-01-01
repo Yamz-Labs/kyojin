@@ -157,7 +157,7 @@ def test_catalog_entries_are_pinned_and_fit_the_machines_we_run():
     assert pick("cuda", "nvidia", 32, 19.99, False) == "muse-glimmer-1.5-24gb"
     assert pick("cuda", "amd", 124.9, 124.9, True) == "mistral-5-nano"
     hy = find_model("hy4.1-flash", models)                                          # by id or by name, and only when asked for
-    assert hy is find_model("Hy4.1 Flash", models) and (hy.repo, hy.size_gb, hy.backends) == ("RadixArk/Hy4.1-flash-NVFP4", 227.0, ("cuda",))
+    assert hy is find_model("Hy4.1 Flash", models) and (hy.repo, hy.size_gb, hy.backends) == ("Honkware/Hy4.1-flash-exl3-4.0bpw", 116.0, ("mlx", "cuda"))
     assert pick("mlx", "apple", 256, 256, True) == "mistral-5-nano"              # never a 416 GB download by surprise
     assert pick("mlx", "apple", 64, 64, True) == "muse-glimmer-1.5"
     assert [pick("mlx", "apple", gb, gb, True) for gb in (32, 24, 18, 16, 8)] == [
@@ -205,6 +205,46 @@ def test_a_drafter_is_fetched_and_served_only_where_it_fits(tmp_path, vram, unif
     for cmd in started:
         assert ("--dflash-dir" in cmd) == drafts and (not drafts or cmd[-1] == str(tmp_path / "muse-glimmer-1.5-24gb" / "drafter" / draft))
     assert find_model("muse-glimmer-1.5-24gb").on(hw).size_gb == (16.0 if drafts else 14.1)
+
+
+def test_launch_takes_the_revision_of_the_environment_into_its_own_folder(tmp_path, monkeypatch, capsys):
+    model = ModelSpec("two", "Two", "example/Main", "Q4", ("mlx",), 1, 1, 99, revision="a" * 40,
+                      extra=(Source("example/Draft", "b" * 40, (), "drafter"),))
+    hw = Hardware("Darwin", "arm64", "Silicon", "mlx", "vendor-a", 64, 64, True)
+    fetched, started = [], []
+
+    def fake_download(repo, revision=None, local_dir=None):
+        Path(local_dir).mkdir(parents=True, exist_ok=True)
+        (Path(local_dir) / "config.json").write_text("{}", encoding="utf-8")
+        fetched.append((repo, revision))
+
+    def run(*extra):
+        args = build_parser().parse_args(["launch", "--models-dir", str(tmp_path), *extra])
+        rc = launch_mod.launch_main(args, hw=hw, catalog=[model], downloader=fake_download, runner=lambda cmd: started.append(cmd) or 0)
+        return rc, started[-1][started[-1].index("--model") + 1] if started else None
+
+    monkeypatch.delenv("KYOJIN_MODEL_REVISION", raising=False)
+    assert run() == (0, str(tmp_path / "two")) and fetched == [("example/Main", "a" * 40), ("example/Draft", "b" * 40)]
+    fetched.clear()
+    monkeypatch.setenv("KYOJIN_MODEL_REVISION", "quant/4.0bpw")
+    assert run() == (0, str(tmp_path / "two@quant-4.0bpw"))
+    assert fetched == [("example/Main", "quant/4.0bpw"), ("example/Draft", "b" * 40)]        # the other repositories keep their pins
+    assert "example/Main@quant/4.0bpw" in capsys.readouterr().out
+    fetched.clear()
+    assert run()[0] == 0 and fetched == []                                                    # complete: not fetched again
+    monkeypatch.setenv("KYOJIN_MODEL_REVISION", "a" * 40)                                     # the catalog's own: the catalog's folder
+    assert run() == (0, str(tmp_path / "two")) and fetched == []
+
+
+def test_launch_refuses_a_revision_that_holds_no_model(tmp_path, monkeypatch, capsys):
+    model = ModelSpec("one", "One", "example/Main", "Q4", ("mlx",), 1, 1, 99, revision="a" * 40)
+    hw = Hardware("Darwin", "arm64", "Silicon", "mlx", "vendor-a", 64, 64, True)
+    monkeypatch.setenv("KYOJIN_MODEL_REVISION", "empty-branch")
+    args = build_parser().parse_args(["launch", "--models-dir", str(tmp_path)])
+    started = []
+    rc = launch_mod.launch_main(args, hw=hw, catalog=[model], downloader=lambda *a, **k: None, runner=lambda cmd: started.append(cmd) or 0)
+    assert rc == 2 and not started and "holds no model files" in capsys.readouterr().err
+    assert not (tmp_path / "one@empty-branch" / ".kyojin-download.json").exists()
 
 
 def test_launch_refuses_a_download_larger_than_the_disk(tmp_path, capsys):

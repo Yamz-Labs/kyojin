@@ -58,10 +58,25 @@ class RankedDrafts:
             draft_rank.learn(self.trust, *shown, drawn)
 
 
-class ContextHead(RankedDrafts, DraftHeadIface):
+class TracedPasses:
+    """the compiled passes of a head over a traced table"""
+    MAX_TRACED = 64
+
+    def compiled(self, key, fn):
+        """fn compiled by the head's table, once per key (its static shape)"""
+        got = self.__dict__.setdefault("_traced", {})
+        f = got.pop(key, None)
+        if f is None:
+            while len(got) >= self.MAX_TRACED:
+                got.pop(next(iter(got)))                       # least recently used first
+            f = get_ops(self.OPS).compile(fn)
+        got[key] = f
+        return f
+
+
+class ContextHead(TracedPasses, RankedDrafts, DraftHeadIface):
     """what the heads with a position-indexed context share: where a feed starts, and the compiled passes of a traced table"""
     strict_feed = False                                            # raise on a context gap instead of writing at the given positions
-    MAX_TRACED = 64
     MAX_GRAPHS = 6                                                 # captured passes kept at least (a feed per session, a draft per length of a round): each holds its context store and a pool
     MAX_GRAPHS_CEIL = 32                                           # and at most, however many drafters live
     _users = None                                                  # WeakSet of the live drafters over this head
@@ -211,17 +226,6 @@ class ContextHead(RankedDrafts, DraftHeadIface):
         for role, name in n.weights.items():
             kw[role] = self.W(name)
         return getattr(self.be, n.block)(x, **kw)
-
-    def compiled(self, key, fn):
-        """fn compiled by the head's table, once per key (its static shape)"""
-        got = self.__dict__.setdefault("_traced", {})
-        f = got.pop(key, None)
-        if f is None:
-            while len(got) >= self.MAX_TRACED:
-                got.pop(next(iter(got)))                       # least recently used first
-            f = get_ops(self.OPS).compile(fn)
-        got[key] = f
-        return f
 
 
 LAZY_ROWS = 128                                                    # queued context rows that force a flush through the head

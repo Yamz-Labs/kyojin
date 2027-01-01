@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -71,7 +72,16 @@ def _check_disk(model: ModelSpec, dest: Path) -> None:
                       "use --models-dir DIR or a smaller --model-id (see --list-models)")
 
 
-def download_model(model: ModelSpec, dest: Path, downloader=None) -> Path:
+REVISION_ENV = "KYOJIN_MODEL_REVISION"      # (1.x, @twstagg) another branch, tag or commit of the model's repository than the catalog's
+
+
+def asked_revision(model: ModelSpec) -> str:
+    """the revision KYOJIN_MODEL_REVISION asks for; "" when unset or the one the catalog pins"""
+    rev = os.environ.get(REVISION_ENV, "").strip()
+    return "" if rev == model.revision else rev
+
+
+def download_model(model: ModelSpec, dest: Path, downloader=None, must_hold_model: bool = False) -> Path:
     """Fetch a catalog model through Hugging Face Hub (lazy optional import)."""
     if downloader is None:
         try:
@@ -90,6 +100,8 @@ def download_model(model: ModelSpec, dest: Path, downloader=None) -> Path:
             downloader(s.repo, revision=s.revision, local_dir=str(dest / s.dir), **only)
     except Exception as exc:  # network, auth, missing repo
         raise UxError(f"download of {model.repo!r} failed: {exc}") from exc
+    if must_hold_model and not has_model_files(dest):     # a revision with none of the wanted files downloads "fine": nothing is marked
+        raise UxError(f"revision {model.revision!r} of {model.repo!r} holds no model files; check {REVISION_ENV}")
     (dest / _MARK).write_text(json.dumps(_sources(model)), encoding="utf-8")
     return dest
 
@@ -150,6 +162,10 @@ def make_plan(args, hw: Hardware | None = None, catalog: list[ModelSpec] | None 
         root = models_dir if models_dir is not None else (Path(requested_dir).expanduser() if requested_dir else default_models_dir())
         path = root / model.id
         model_id, model_name, model_repo = model.id, model.name, model.repo
+        if rev := asked_revision(model):                  # its own folder: the pack of one revision is never served as another's
+            model = replace(model, revision=rev)
+            path = root / f"{model.id}@{re.sub(r'[^A-Za-z0-9._-]', '-', rev)}"
+            model_repo = f"{model.repo}@{rev}"
         present = is_complete(model, path) or (args.no_download and has_model_files(path))
         if not present:
             _check_fit(model, hw, args.device)
@@ -205,8 +221,10 @@ def launch_main(args, *, hw: Hardware | None = None, catalog: list[ModelSpec] | 
             if args.no_download:
                 raise UxError(f"model not present at {plan.model_path}; remove --no-download or pass --model PATH")
             model = find_model(plan.model_id, catalog if catalog is not None else load_catalog()).on(hw)
+            if rev := asked_revision(model):
+                model = replace(model, revision=rev)
             print(f"downloading {model.name}, {model.size_gb:.0f} GB -> {plan.model_path} (Ctrl-C stops it, the next launch goes on from there)", flush=True)
-            download_model(model, Path(plan.model_path), downloader=downloader)
+            download_model(model, Path(plan.model_path), downloader=downloader, must_hold_model=bool(rev))
             plan.model_present = True
             plan.needs_download = False
     except KeyboardInterrupt:
@@ -252,7 +270,8 @@ def launch_main(args, *, hw: Hardware | None = None, catalog: list[ModelSpec] | 
 
 def add_parser(sub) -> argparse.ArgumentParser:
     p = sub.add_parser("launch", help="detect hardware, choose/download a fitting model and start the server", allow_abbrev=False,
-                       epilog="Any other option goes to the server as typed (python -m kyojin_core.server --help).")
+                       epilog="Any other option goes to the server as typed (python -m kyojin_core.server --help). KYOJIN_MODEL_REVISION=REV "
+                              "downloads that branch, tag or commit of the chosen model's repository instead of the catalog's.")
     p.add_argument("--model", help="local pack file or directory (skips hardware model selection)")
     p.add_argument("--model-id", help="catalog model id (default: best fitting model); one that does not fit this machine is refused before the download")
     p.add_argument("--models-dir", help="directory for downloaded catalog packs (default: ~/.kyojin/models)")

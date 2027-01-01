@@ -13,6 +13,7 @@ torch = pytest.importorskip("torch")
 from safetensors.torch import save_file  # noqa: E402
 
 from kyojin_core.backends.torch_vision import towers as TV  # noqa: E402
+from kyojin_core.graph import vision as V  # noqa: E402
 from kyojin_core.server import batch_engine as BE  # noqa: E402
 from kyojin_core.vision import base  # noqa: E402
 from kyojin_core.vision.base import Encode, Encoded, drive  # noqa: E402
@@ -102,6 +103,81 @@ def test_a_stepped_encode_closed_half_way_runs_again_to_the_same_bits(tmp_path, 
     steps.close()
     assert torch.is_grad_enabled() and not torch.is_inference_mode_enabled()
     assert all(torch.equal(a, b) for a, b in zip(tensors(drive(t.encode_steps(*args))), want))
+
+
+# ---------------------------------------------------------------------------------------------------------------- the first image's weights
+def test_the_window_tower_reads_its_weights_a_layer_a_step(tmp_path):
+    loaded, args, layers, tensors = _window(tmp_path)
+    want = [x.clone() for x in tensors(loaded.encode(*args))]
+    fresh, _, _, _ = _window(tmp_path)
+    steps = fresh.encode_steps(*args)
+    for _ in range(layers):
+        next(steps)
+    steps.close()                                                      # given up while loading: nothing half read is kept
+    assert fresh._hw is None and fresh._m is None
+    steps, n = fresh.encode_steps(*args), 0
+    while True:
+        try:
+            next(steps)
+        except StopIteration as e:
+            got = tensors(e.value)
+            break
+        n += 1
+    assert n == (layers + 1) + layers                                  # decode: before each layer and the adapter; then one per block
+    assert all(torch.equal(a, b) for a, b in zip(got, want))
+
+
+def test_the_window_tower_places_its_weights_a_layer_a_step(tmp_path, monkeypatch):
+    t, _, layers, _ = _window(tmp_path)
+    tree = t._weights()
+    t.dev = torch.device("meta")                                       # an accelerator for residency: nothing is computed
+    monkeypatch.setattr(torch.cuda, "mem_get_info", lambda *a: (1 << 40, 1 << 40))
+    total = sum(x.nbytes for x in TV.T._leaves(tree))
+    steps, left = t.residency_steps(tree), []
+    while True:
+        try:
+            next(steps)
+        except StopIteration as e:
+            placed, mover = e.value
+            break
+        left.append(t.placing)                                         # what is still to copy: not for admission to hand out
+    n = len(left)
+    assert left == sorted(left, reverse=True) and 0 < left[0] < total and left[-1] == 0 == t.placing
+    steps = t.residency_steps(tree)
+    next(steps)
+    assert t.placing > 0
+    steps.close()                                                      # given up half way: nothing stays reserved
+    assert t.placing == 0
+    assert n == layers and set(placed) == set(tree) and len(placed["layers"]) == layers
+    assert all(a.is_meta for a in TV.T._leaves(placed)) and mover(tree["pos"]) is tree["pos"]
+    monkeypatch.setattr(torch.cuda, "mem_get_info", lambda *a: (0, 1 << 40))     # no room: host weights, moved at each use
+    kept, mover = drive(t.residency_steps(tree))
+    assert kept is tree and mover(tree["pos"]).is_meta
+
+
+def test_before_a_measure_the_estimate_is_the_weights_and_the_image(tmp_path):
+    t, args, layers, _ = _window(tmp_path)
+    mats = [a for a in TV.T._leaves(t._weights()) if a.ndim == 2]
+    assert t.placed_bytes() == sum(a.nbytes for a in mats)
+    v = base.Vision(t)
+    plan = base.Plan(b"k", args[0], (base.VID_BASE,))
+    patches, c = args[0].pixels.shape[0], t.cfg
+    act = patches * (c["hidden"] + c["inter"]) * 8 + 4 * V._SCORE_ELEMS
+    assert t.DROPS and v.transient_bytes(plan) == act + t.placed_bytes() // layers      # it streams what does not fit
+    t.DROPS = False
+    assert v.transient_bytes(plan) == act + t.placed_bytes()           # a tower that keeps them: all of them must fit
+    job = Encode(v, [plan])
+    assert job.need == job.reserved == act + t.placed_bytes()
+    job.close()
+    drive(t.encode_steps(*args))                                       # placed: the next estimate does not count them again
+    assert v.transient_bytes(plan) == act
+    v.peak_per_patch = 1000.0                                          # measured: the measure
+    assert v.transient_bytes(plan) == patches * 1000
+    job = Encode(v, [plan])
+    t.placing = 77
+    assert job.reserved == patches * 1000 + 77                         # a weight copy under way is reserved on top
+    t.placing = 0
+    job.close()
 
 
 # ---------------------------------------------------------------------------------------------------------------- the engine

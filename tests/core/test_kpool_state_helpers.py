@@ -27,6 +27,34 @@ def test_kpool_init_then_grow_keeps_rows():
     assert st["pk"] is pk                                    # init is a no-op once the state exists
 
 
+def test_rows_mm_routes_quantized_weight_through_backend_linear():
+    """Quantized kpool indexer weights (not raw tensors, no .dtype) route through be.linear and return float32."""
+    from kyojin_core.graph.kpool_block import rows_mm
+
+    class _QWeight:
+        def __init__(self, w):
+            self._w = w
+
+    calls = []
+
+    class _Spy:
+        def linear(self, a, *, weight):
+            calls.append((a.shape, weight))
+            return (a.float() @ weight._w.float().T).half()
+
+    g = torch.Generator().manual_seed(4)
+    w_dense = torch.randn(16, 32, generator=g).half()
+    qw = _QWeight(w_dense)
+    assert not hasattr(qw, "dtype")
+    o = get_ops("torch")
+    for T in (1, 12):
+        a = torch.randn(T, 32, generator=g)
+        y = rows_mm(_Spy(), o, a, qw)
+        assert y.dtype == torch.float32
+        torch.testing.assert_close(y, (a.float() @ w_dense.float().T).half().float(), rtol=0, atol=0)
+    assert len(calls) == 2 and all(w is qw for _, w in calls)
+
+
 def test_blk_grow_keeps_rows():
     st = {"blk_k": torch.ones(4, 16)}
     ops = TorchBlockOps("cpu")

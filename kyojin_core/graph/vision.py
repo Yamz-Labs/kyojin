@@ -20,6 +20,7 @@ from kyojin_core.vision.vit_math import rope_rows_np
 
 
 _SCORE_ELEMS = 1 << 25                                              # score elements of one ViT attention call (fp16: 64 MiB, fp32: 128)
+FLASH_BLOCK = 1024                                                  # query rows of one call when no score matrix exists (still blocked)
 
 
 # ---------------------------------------------------------------------------------------------------------------- shared layer
@@ -53,11 +54,12 @@ def query_blocks(o, attn, q, k, v, block):
     return o.concat([attn(q[:, :, a:a + block], k, v) for a in range(0, n, block)], 2)
 
 
-def bounded_attn(o, attn, q, k, v, max_block: int = 0):
-    """query-blocked attention keeping frames * heads * rows * keys <= _SCORE_ELEMS (same result, bounded transient memory)."""
+def bounded_attn(o, attn, q, k, v, max_block: int = 0, flash: bool = False):
+    """query-blocked attention (same result, bounded transient memory): frames * heads * rows * keys <= _SCORE_ELEMS, or FLASH_BLOCK rows when
+    `flash` (attn materializes no score matrix). A smaller `max_block` wins."""
     t, heads, n = q.shape[:3]
-    rows = max(1, min(max_block or n, _SCORE_ELEMS // max(1, t * heads * k.shape[2])))
-    return query_blocks(o, attn, q, k, v, rows)
+    rows = FLASH_BLOCK if flash else _SCORE_ELEMS // max(1, t * heads * k.shape[2])
+    return query_blocks(o, attn, q, k, v, max(1, min(max_block or n, rows)))
 
 
 def segment_attn(o, attn, q, k, v, segments):
@@ -201,8 +203,8 @@ class VitTowerBase(Stepped):
         return self.sdpa(q, k, v)
 
     def attn(self, q, k, v):
-        """query blocks of at most cfg.attn_block rows, fewer on a large image: frames * heads * rows * patches <= _SCORE_ELEMS"""
-        return bounded_attn(self.o, self.attend, q, k, v, self.cfg.attn_block)
+        """query blocks of at most cfg.attn_block rows, sized by bounded_attn for the kernel that serves these queries"""
+        return bounded_attn(self.o, self.attend, q, k, v, self.cfg.attn_block, self.flash(q))
 
     def _mlp(self, b, y):
         if "gate" in b:
@@ -303,7 +305,8 @@ class PatchMergerTower(Stepped):
             x = encoder_layer(
                 o, x, norm1=lambda a: rms(a, b["an"]), norm2=lambda a: rms(a, b["fn"]), mlp=lambda y: self._swiglu(y @ b["w13"].T, b["w2"]),
                 attend=lambda y: attention(o, y, qkv=lambda z: qkv(z, b["qkv"]), rope=lambda z: BM.rope_apply_pairs(o, z, cos, sin),
-                                           attn=lambda q, k, v: bounded_attn(o, self.sdpa, q, k, v), proj=lambda a: a @ b["wo"].T, heads=H, hd=hd))
+                                           attn=lambda q, k, v: bounded_attn(o, self.sdpa, q, k, v, flash=self.flash(q)),
+                                           proj=lambda a: a @ b["wo"].T, heads=H, hd=hd))
             self.tick(x)
             yield
         if self.pre_norm is not None:
@@ -356,8 +359,9 @@ def window_tower_steps(leaf, pixels, w: dict, c: dict, gh: int, gw: int, side: i
     for i, lyr in enumerate(w["layers"]):
         cur = {k: mv(v) for k, v in lyr.items()}
         window = c["layer_types"][i] == "window_attention"
+        full = lambda q, k, v: bounded_attn(o, leaf.sdpa, q, k, v, flash=leaf.flash(q))
         x = window_layer(o, x, cur, cos, sin, nh=nh, hd=hd, eps=eps, dt=dt, ln=leaf.ln, lin=o.linear,
-                         attn=(lambda q, k, v: segment_attn(o, leaf.sdpa, q, k, v, segments)) if window else (lambda q, k, v: bounded_attn(o, leaf.sdpa, q, k, v)))
+                         attn=(lambda q, k, v: segment_attn(o, leaf.sdpa, q, k, v, segments)) if window else full)
         yield
     x = o.gather(x, leaf.host(np.argsort(perm)), axis=0)
 

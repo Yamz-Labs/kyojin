@@ -31,7 +31,8 @@ Anyone is welcome to take the code, reuse it, improve it, and send it back.
 - **Server options through `launch`.** `kyojin launch` passes any server option through (`--k-bits`, `--kv-disk`, ...).
 - **Long prompts on a Mac.** A long prompt lets waiting requests in while it is being read.
 - **Photos do not stop the others.** On NVIDIA and AMD a photo is read in small steps, so conversations that are already answering go on, more slowly.
-  The first photo after a start can pause them for about 5 seconds. A photo sent while a long prompt is being read can still wait for that prompt.
+  A photo can still pause them for about 3 seconds.
+  A photo sent while a long prompt is being read can still wait for that prompt.
 
 ### Coming from 1.x
 
@@ -79,6 +80,7 @@ The Mac was running other work at the time, so do not compare its line with the 
 - Tool-call arguments are streamed while the model writes them (Muse and Qwen formats).
 - Structured JSON output works together with speculative decoding.
 - With `response_format`, the model can think first and can call a tool: the JSON rule starts at the answer.
+- A `response_format` JSON Schema may use `allOf`. Emoji and rare CJK characters split over several tokens can be written inside its strings. A schema the server cannot use is an HTTP 400 for that request alone.
 - Prompts follow the model's own chat template. We add no instruction to it; for Qwen and GLM, the model's own effort line moves to the end, so that changing the effort keeps the cached prefix.
 
 ## NVFP4 prompts on NVIDIA: int8 on the MLP layers (on by default)
@@ -113,7 +115,7 @@ The price, against the exact 16-bit reading on 24 texts (3072 tokens):
 
 The changes in text loss are within noise. Measured on Kyojin V2 builds; other models were not measured with the 8-bit default.
 
-Speed on Strix Halo:
+Speed on Strix Halo (measured on an earlier V2 build, to compare the two modes):
 
 | Mistral 5 Nano 95B (MXFP4), Strix Halo, decode tok/s | 12 bits | 8 bits (default) |
 |---|---:|---:|
@@ -157,7 +159,6 @@ or `16` goes back.
 - With some chat formats (ERNIE, Inkling, gpt-oss and templates Kyojin does not know), `response_format` applies from the first token.
 - With `response_format`, Hy4.1 Flash, GLM-5.3 and Qwen3.8 are not told the schema: their own chat formats have no place for it. The JSON is valid, but a value picked from a fixed list can be wrong
   (Hy4.1 answered `refused` for a delivery accepted with reservations). Put the schema in your message as well: 6 of 6 answers were then right.
-- Under `response_format`, tokens that are not complete UTF-8 sequences are filtered out, so some multi-token emoji and rare CJK characters cannot be emitted inside constrained JSON strings (plain output is unaffected).
 - On AMD, the safetensors pack of Inkling 2 Mini (NVFP4 experts) does not work: the server stops during warm-up with an illegal memory access on the GPU. This says nothing about its GGUF packs.
 - GGUF files of Mistral 5 Nano are not supported: use Mistral's official MXFP4 pack.
 - On Strix Halo, 1 of our 11 ERNIE-5.5-Flash-Preview test starts aborted during start-up (`stream is capturing`); we have not found the cause. If it happens, start the server again.

@@ -58,6 +58,27 @@ def _served_slots_restored():
 
 
 @pytest.fixture(autouse=True)
+def _mlx_memory_records_restored():
+    """backends/mlx_memory keeps the process's memory records in module globals (the load's probe, the piece cost, the cache bounds): a test that
+    plans or probes leaves its figures there, and the wired-memory bound of a later test would read them"""
+    try:
+        from kyojin_core.backends import mlx_memory as m
+    except Exception:
+        yield
+        return
+    names = ("CACHE_LIMIT", "CACHE_GOV", "CACHE_INFO", "PRESSURE", "PIECE", "PROBE", "HOT", "BESIDE", "BASELINE")
+    saved = [(n, v, v.copy() if isinstance(v, (list, dict)) else v) for n, v in ((n, getattr(m, n)) for n in names)]
+    yield
+    for name, obj, was in saved:
+        if isinstance(obj, list):
+            obj[:] = was
+        elif isinstance(obj, dict):
+            obj.clear()
+            obj.update(was)
+        setattr(m, name, obj)
+
+
+@pytest.fixture(autouse=True)
 def _allocator_counters_follow_torch(monkeypatch):
     """a test that fakes torch.cuda.memory_allocated / memory_reserved / max_memory_allocated fakes the counters the engine reads (caps.allocator_bytes,
     which reads torch's statistics tree); untouched, the real read runs"""

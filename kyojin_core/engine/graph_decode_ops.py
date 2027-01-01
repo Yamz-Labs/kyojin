@@ -8,7 +8,6 @@ import copy
 import collections
 import contextlib
 import functools
-import gc
 import sys
 import threading
 import time
@@ -19,6 +18,7 @@ import numpy as np
 from kyojin_core.graph.ops import ops_of
 from kyojin_core.graph.token_guard import token_argmax
 from kyojin_core.graph.tree_rows import TREE, TreeRows
+from kyojin_core.engine.gc_gate import no_gc
 from kyojin_core.engine import ced, decode_plan
 from kyojin_core.engine.decode_plan import row_room
 from kyojin_core.engine.lanes import is_oom
@@ -347,9 +347,9 @@ def capture_into(o, g, fn, pool=None, owner="graph", states=()):
     clear_blas = getattr(o, "clear_blas_workspaces", None)
     inject = next_fault(owner)
     _MIX_STATE.capture_oom = False
-    gc_was = gc.isenabled()
-    gc.disable()                                    # a gc pass during the capture can free a cycle holding an older graph, whose reset
-    try:                                            # inside a capture invalidates it ('function reset')
+    quiet = no_gc()                                 # a gc pass during the capture, on any thread, can free a cycle holding an older graph: its reset
+    quiet.__enter__()                               # invalidates the capture ('function reset'), and on ROCm its destructor ends the process
+    try:
         if clear_blas is not None:                  # clear cached BLAS workspaces so this graph allocates its own in its pool
             clear_blas()
         try:
@@ -381,8 +381,7 @@ def capture_into(o, g, fn, pool=None, owner="graph", states=()):
         if clear_blas is not None:                  # drop the captured workspace ref so ScratchPool sees no leftover and later graphs do not alias it
             with contextlib.suppress(Exception):
                 clear_blas()
-        if gc_was:
-            gc.enable()
+        quiet.__exit__(None, None, None)
     if err is None:
         return out
     out = None

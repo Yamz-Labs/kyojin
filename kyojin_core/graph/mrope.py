@@ -121,7 +121,10 @@ def key_ins(n, ins, rpos) -> list:
         if not o.is_tensor(pos):
             pos = o.put(pos, o.device_of(rpos))
         off = rpos - (pos if rpos.ndim == 1 else pos[:, None])
-        ins[1] = rope_positions(o, ins[1][:, None], off, dims=dims, mode="norm", base=float(n.params.get("rope_base", 1e4)))[:, 0]
+        kv, lat = ins[1], n.params.get("kv_lora")
+        if lat is not None:
+            kv = kv[:, :int(lat) + dims]                             # the rope turns the last columns: a stored projection may be wider (EXL3 pads to 128)
+        ins[1] = rope_positions(o, kv[:, None], off, dims=dims, mode="norm", base=float(n.params.get("rope_base", 1e4)))[:, 0]
     return ins
 
 

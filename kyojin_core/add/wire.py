@@ -18,7 +18,7 @@ from kyojin_core.engine.runtime_iface import get_runtime
 from . import fullcheck
 from .catalog import Catalog
 from .errors import AddError, MissingBlockError, Skip
-from kyojin_core.weights.formats import EXL3_FMT, FLOAT_FORMATS, GGUF_FMT, Q8_0_FMT
+from kyojin_core.weights.formats import EXL3_FMT, FLOAT_FORMATS, GGUF_FMT, NGRAM_FMT, Q8_0_FMT
 from kyojin_core.weights.names import family_for
 
 DEQUANT_FORMATS = frozenset((*FLOAT_FORMATS, Q8_0_FMT))  # kyojin_core.weights.array_bind.tensor_f32 (what any torch backend can read today)
@@ -331,7 +331,7 @@ def torch_weights(ws, device, cache=None):
 
     def load(name):
         t = ws.get(name)
-        if getattr(t, "ssd", False) and t.fmt in FLOAT_FORMATS:      # a row table stays on the disk
+        if getattr(t, "ssd", False) and t.fmt in (*FLOAT_FORMATS, NGRAM_FMT):      # a row table stays on the disk
             from kyojin_core.backends.torch_weights_backend import RowTable
             return RowTable(t)
         return tensor_f32(o, t, device)

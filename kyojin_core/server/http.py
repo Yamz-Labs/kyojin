@@ -35,7 +35,7 @@ from . import legacy_fn
 from . import llama_routes
 from . import responses_routes
 from . import web_origin
-from .api import ContextOverflow, MemoryBudgetExceeded, PromptTooLong, SessionRefused, VID_BASE
+from .api import CONSTRAINT_ERROR, ContextOverflow, MemoryBudgetExceeded, PromptTooLong, SessionRefused, VID_BASE
 from .app import App, TIMINGS_PERIOD_S, live_timings, timings_of, usage_of
 from .check import check_request
 from .stream import Detok, HiddenThink, Reply  # noqa: F401
@@ -788,7 +788,10 @@ def make_handler(app: App):
                 raise MemoryBudgetExceeded(msg_mem)
             if reason in ("error", "shutdown"):
                 err_msg = "engine error"
-                if "resource limit exceeded" in str((stats or {}).get("error", "")):
+                refused = str((stats or {}).get("error", "")).startswith(CONSTRAINT_ERROR)      # this request's own grammar: a 400
+                if refused:
+                    err_msg = str(stats["error"])
+                elif "resource limit exceeded" in str((stats or {}).get("error", "")):
                     err_msg = "Metal buffer resource limit exceeded; retry"
                 elif reason == "shutdown":
                     err_msg = "the server is stopping"
@@ -799,6 +802,8 @@ def make_handler(app: App):
                     return
                 if reason == "shutdown":
                     raise SessionRefused(err_msg)
+                if refused:
+                    raise ChatError(err_msg)
                 raise RuntimeError("engine error")
             finish = "length" if reply.capped else "stop" if reply.stopped or reason == "cancelled" else reason
             if finish == "stop" and msg["calls"]:

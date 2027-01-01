@@ -10,6 +10,14 @@ G = 2 ** 30
 CEILING = int(mlx_meta.WIRED_CAP_FRAC * 256 * G)
 
 
+@pytest.fixture(autouse=True)
+def _no_earlier_records(monkeypatch):
+    """every case starts on a process that has measured nothing: whatever an earlier test, or a module fixture, left in mlx_memory is not read"""
+    for name, fresh in (("CACHE_GOV", {}), ("CACHE_INFO", {}), ("PRESSURE", {"on": False}), ("PIECE", [0, 0]), ("PROBE", [0, 0, 0]),
+                        ("HOT", [False]), ("BESIDE", []), ("BASELINE", [None])):
+        monkeypatch.setattr(mlx_memory, name, fresh)
+
+
 def test_room_limit_keeps_the_limit_when_it_fits():
     assert cache_policy.wired_room_limit(8 * G, 8 * G, 100 * G, CEILING, 3 * G, 4 * G) == 8 * G
 

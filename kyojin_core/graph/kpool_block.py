@@ -36,6 +36,8 @@ def grow_blocks(o, state, need_p: int, k: int, ref):
 def rows_mm(be, o, a, w):
     """a @ w.T in w's dtype (a cast to it; fp32 result when a was in another dtype): decode / verify rows (<= 8) go through the backend's linear
     (its skinny GEMV), more rows stay the plain product. Same operands and output dtype, fp32 accumulation either way."""
+    if not o.is_tensor(w):
+        return o.cast(be.linear(a, weight=w), "float32")
     a2 = a if a.dtype == w.dtype else o.cast(a, w.dtype)
     y = o.cast(be.linear(a2, weight=w), a2.dtype) if (a2.ndim == 2 and a2.shape[0] <= 8) else a2 @ w.T   # the product's dtype, whatever the GEMV returns
     return o.cast(y, "float32") if a.dtype != w.dtype else y

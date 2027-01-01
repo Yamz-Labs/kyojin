@@ -14,7 +14,10 @@ tower for the pack's model_type and the --device's backend (mlx -> "mlx", cuda /
                                                   (vision/preprocess.py, from preprocessor_config.json); CPU, any thread
     tower.encode(prepared) -> VisionOut           engine thread only; rows on the serving device (torch tensor / mx array / numpy)
     tower.encode_steps(prepared)                  optional (Stepped): encode() as a generator, one yield per transformer block, the VisionOut
-                                                  as its return value; a serving engine runs other requests between two steps
+                                                  as its return value; a serving engine runs other requests between two steps. Weights read
+                                                  or placed at the first image take steps of their own, before the first block
+    tower.first_encode_bytes(patches) / placing   optional: the device bytes an encode needs before one was measured (weights +
+                                                  activations); the bytes a weight copy in steps has still to take
     tower.positions(ids, spans) -> (pos [3, T] int64 numpy, delta int) | None
                                                   mrope position ids of a prompt holding `spans` + the per-sequence decode delta
                                                   (next position = len(ids) + delta); None when the text config has no mrope_section
@@ -575,14 +578,16 @@ class Vision:
         return key in self._rows
 
     def transient_bytes(self, plan: Plan) -> int:
-        """estimated device transient memory to encode `plan`: measured peak_per_patch from largest seen image (capped by bounded_attn guess) + on-demand tower weights."""
+        """estimated device transient memory to encode `plan`: measured peak_per_patch from the largest seen image (capped by the blind 512 KiB a
+        patch) + on-demand tower weights. Before any encode was measured: the tower's own first_encode_bytes(patches), else the blind bound."""
         g = plan.grid_thw
         patches = max(1, int(g[0]) * int(g[1]) * int(g[2])) if len(g) >= 3 else max(1, int(plan.n_tokens))
         tower = int(self.tower.demand_bytes()) if getattr(self.tower, "DROPS", False) and hasattr(self.tower, "demand_bytes") else 0
-        guess = max(patches * (512 << 10), 256 << 20)
+        blind = max(patches * (512 << 10), 256 << 20)
         if self.peak_per_patch > 0.0:
-            return tower + min(guess, int(self.peak_per_patch * patches))
-        return tower + guess
+            return tower + min(blind, int(self.peak_per_patch * patches))
+        first = getattr(self.tower, "first_encode_bytes", None)
+        return tower + (blind if first is None else first(patches))
 
     def _meter(self):
         """the runtime whose allocator tells what a step of the tower takes; None: no accelerator to measure"""
@@ -717,8 +722,8 @@ class Encode:
 
     @property
     def reserved(self) -> int:
-        """device bytes the job may still allocate"""
-        return max(0, self.need - self.held)
+        """device bytes the job may still allocate (`placing`: of a weight copy that goes on layer by layer, not for admission to hand out)"""
+        return max(0, self.need - self.held) + int(getattr(self.vision.tower, "placing", 0))
 
     def step(self) -> bool:
         try:

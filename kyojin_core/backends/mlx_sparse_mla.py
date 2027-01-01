@@ -50,7 +50,7 @@ class SparseMlaBlocks(LatentMixerBlocks, KpoolIndexerBlocks):
         """batched decode (mlx_batch_decode.run_batch_mx): `sessions` sessions of `rows` contiguous rows each, session r at positions pos[r * rows] + i, in ONE
         rope (per-session offsets array) instead of one call per session. Same op per row as rope_heads. None = not handled (mrope rows): per-session calls."""
         import mlx.core as mx
-        if rope_pos is not None or not isinstance(pos, mx.array):
+        if rope_pos is not None or not isinstance(pos, mx.array) or pos.ndim != 1:
             return None
         hd = head_dim or x.shape[-1]
         xh = x.reshape(sessions, rows, -1, hd).transpose(0, 2, 1, 3)

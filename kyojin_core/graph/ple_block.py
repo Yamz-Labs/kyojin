@@ -12,7 +12,7 @@ from kyojin_core.engine.ngram_hash import ple_advance
 from kyojin_core.graph.arena import ArenaStates
 from kyojin_core.graph.hc_swa_ops import KEEP_ROWS
 from kyojin_core.spec.state_iface import tap_put, tap_take, taps_on
-from kyojin_core.weights.pack_ops import ring_states
+from kyojin_core.weights.pack_ops import ring_values
 
 
 class FixedPleState(dict):
@@ -158,8 +158,7 @@ def float_rows(ops, rows, T, heads, head_bias, state):
     cb, dim = ops.codebook(), hb.shape[1]
     y = ops.trellis_fused(rows, cb, hb, T)
     if y is None:
-        ids, scales = ring_states(ops, rows, (rows.shape[1] - 1) * 16 // dim)
-        y = (ops.cast(cb[ids], "float32") * ops.cast(scales, "float32")[:, None]).reshape(T, heads, dim) + hb[None]
+        y = ring_values(ops, rows, cb, dim).reshape(T, heads, dim) + hb[None]
     return y.reshape(T, heads * dim)
 
 

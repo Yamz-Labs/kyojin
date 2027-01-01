@@ -27,10 +27,11 @@ from kyojin_core.backends import caps, draft_attn as DA
 from kyojin_core.backends.draft_attn import _get_merge_with_own, _merge_block_size, _triton_ok  # noqa: F401  (read here by name)
 from kyojin_core.engine.sampler_params import law
 from kyojin_core.engine.state_iface import DraftHeadIface
+from kyojin_core.graph.mla_state import key_rows
 from kyojin_core.graph.ops import get_ops
 from kyojin_core.graph.weight_cache import _version as _weight_version
 from kyojin_core.kv import mla_q8 as MQ
-from kyojin_core.spec.heads.context_drafter import ContextDrafter, RankedDrafts
+from kyojin_core.spec.heads.context_drafter import ContextDrafter, RankedDrafts, TracedPasses
 
 KEEP = 32                                     # hidden rows kept, so a rewind of a few rows still has its anchor state
 _FLOAT_DTYPES = ("float32", "float16", "bfloat16")
@@ -77,7 +78,7 @@ class SharedKvState:
         self.anchored = False                  # n_ctx is an absolute position (a lane that joins at a prefix hit starts counting at 0)
 
 
-class SharedKvHead(RankedDrafts, DraftHeadIface):
+class SharedKvHead(TracedPasses, RankedDrafts, DraftHeadIface):
     drafter_name = "mtp"
     CANDIDATES = 8                             # of a slot of a ranked draft (spec/draft_rank): the best by the drafter, one of them picked with the noise
     OPS = "torch"
@@ -108,7 +109,9 @@ class SharedKvHead(RankedDrafts, DraftHeadIface):
         self.key_window = env_int("KYOJIN_DRAFT_KEY_WINDOW", int(cfg.get("draft.key_window", 0)), lo=0)    # committed rows attended, 0 = all
         w = lambda name: self._tensor(weights, name, device)
         self.emb, self.lm = w("embed.weight"), w("head.weight")
+        self.vocab = int(getattr(self.lm, "shape", self.emb.shape)[0])    # a bound EXL3 linear shows no shape
         o = get_ops(kind)
+        self.compile_on, self.ranks = o.TRACES, not o.TRACES       # a traced pass drafts its top-1 (_rank_inputs reads torch generators)
         self.dev = o.device_of(self.emb)
         self.f = {k: w(f"dfly.fusion.{k}") for k in ("enorm.weight", "hnorm.weight", "proj.weight", "gate", "gate1", "gate2")}
         names = ("input_norm", "attn.q_a", "attn.q_a_norm", "attn.q_b", "attn.kv_a", "attn.kv_a_norm", "attn.kv_b", "attn.gate", "attn.o",
@@ -125,7 +128,7 @@ class SharedKvHead(RankedDrafts, DraftHeadIface):
         self._mask_cache: dict = {}
         self._cur_cs = None
         self._qhead = None
-        self._dvocab = int(self.lm.shape[0]) if o.is_tensor(self.lm) else 0
+        self._dvocab = self.vocab
         self._lc_out = None
         self._has_triton = None
         self._g = None
@@ -158,7 +161,9 @@ class SharedKvHead(RankedDrafts, DraftHeadIface):
         if hit is not None and hit[0] is w and hit[1] == ver:
             return hit[2]
         wf = o.contiguous(o.cast(w, "float32"))
-        if not (o.TRACES or (o.is_tensor(w) and o.capturing(w))):
+        if o.TRACES:
+            o.eval(wf)                             # a constant of every compiled pass
+        if o.TRACES or not (o.is_tensor(w) and o.capturing(w)):
             self._nw[key] = (w, ver, wf)
         return wf
 
@@ -297,14 +302,13 @@ class SharedKvHead(RankedDrafts, DraftHeadIface):
         return self._qhead or None
 
     def _lm_logits(self, o, flat):
-        V = int(self.lm.shape[0])
         if self.be is not None:
             qh = self._ensure_qhead(o, flat)
             if qh is not None:
                 return o.cast(self.be.draft_head_logits(o.cast(flat, self._dt), qh), "float32")
             lm_fn = getattr(self.be, "lm_head", None)
             if lm_fn is not None:
-                return o.cast(lm_fn(o.cast(flat, self._dt), vocab=V, softcap=0.0, weight=self.lm), "float32")
+                return o.cast(lm_fn(o.cast(flat, self._dt), vocab=self.vocab, softcap=0.0, weight=self.lm), "float32")
         return self._lin(o, flat, self.lm, out_dtype="float32")
 
     def _mla_splitk_ok(self, i: int, k_buf, ks) -> bool:
@@ -409,8 +413,8 @@ class SharedKvHead(RankedDrafts, DraftHeadIface):
         """(latent [L, R], roped key [L, P]) of the target layer: the committed rows, the last key_window of them when set (only those are
         read or cast); None when its store cannot be read so"""
         state = st.trunk.state.get(f"kv{self.layers[i]}") if st.trunk is not None else None
-        k = state.get("k") if isinstance(state, dict) else None
-        if k is None or int(k.shape[0]) < pos or state.get("_base"):        # a slid window store no longer starts at row 0
+        k = key_rows(state)
+        if k is None or int(k.shape[0]) < pos:
             return None
         o = get_ops(self.OPS)
         lo = max(0, pos - self.key_window) if self.key_window else 0
@@ -424,8 +428,8 @@ class SharedKvHead(RankedDrafts, DraftHeadIface):
     def _key_views(self, st, i: int, pos: int):
         """Zero-copy raw KV view ("view", k_buf, ks | None, lo, end_pos, q8_meta | None, None) of target layer i; None if unavailable."""
         state = st.trunk.state.get(f"kv{self.layers[i]}") if st.trunk is not None else None
-        k = state.get("k") if isinstance(state, dict) else None
-        if k is None or int(k.shape[0]) < pos or state.get("_base"):
+        k = key_rows(state)
+        if k is None or int(k.shape[0]) < pos:
             return None
         lo = max(0, pos - self.key_window) if self.key_window else 0
         if MQ.is_q8(state):
@@ -452,7 +456,7 @@ class SharedKvHead(RankedDrafts, DraftHeadIface):
         kva = self._lin(o, h, w["attn.kv_a"], out_dtype=dt)
         own_lat_f = self._rms(o, kva[:, :R], w["attn.kv_a_norm"])
         own_lat_dt = own_lat_f if o.dtype_of(own_lat_f) == dt else o.cast(own_lat_f, dt)
-        own_kpe = o.cast(self._rope_apply(o, kva[:, R:], pos, cs), dt) if P > 0 else None
+        own_kpe = o.cast(self._rope_apply(o, kva[:, R:R + P], pos, cs), dt) if P > 0 else None
         up_k, up_v_t = self._kv_b_views(w["attn.kv_b"], H, nope, R)
         up_dt = o.dtype_of(up_k)
         q_nope_in = q[..., :nope] if o.dtype_of(q) == up_dt else o.cast(q[..., :nope], up_dt)
@@ -488,7 +492,9 @@ class SharedKvHead(RankedDrafts, DraftHeadIface):
                     k_sl = o.cast(k_sl, dt)
                 klat = k_sl[:, :R]
                 k_all = klat if P == 0 else k_sl
+                last = kv_pos_t
             else:
+                last = None
                 klat, kkpe = entry
                 if o.dtype_of(klat) != dt:
                     klat = o.cast(klat, dt)
@@ -499,6 +505,9 @@ class SharedKvHead(RankedDrafts, DraftHeadIface):
             own_k = own_lat_dt[a:b] if P == 0 else o.concat((own_lat_dt[a:b], own_kpe[a:b]), -1)
             q_s = q_j * scale if dt == "float16" else q_j
             sc_ctx = o.cast(q_s @ k_all.swapaxes(0, 1), "float32")
+            if last is not None:                                            # a traced pass reads the whole buffer: only the committed rows (of the window) count
+                r = o.arange(0, k_all.shape[0], dev)
+                sc_ctx = o.where((r > last) | (r <= last - self.key_window) if self.key_window else r > last, float("-inf"), sc_ctx)
             sc_own = o.where(hidden[None], float("-inf"), o.cast(q_s @ own_k.swapaxes(0, 1), "float32"))
             s = o.concat((sc_ctx, sc_own), -1)
             if dt != "float16":
@@ -599,10 +608,10 @@ class SharedKvHead(RankedDrafts, DraftHeadIface):
     def _rank_inputs(self, o, picks, n: int):
         """the ranking of one pass over len(picks) lanes (None: a lane that drafts its top-1): (race rows [n, V] | None a lane, [(a, b, temperature)]);
         None where no lane has noise to rank with (greedy, or no draw of the request's generator yet)"""
-        if self.OPS != "torch" or self.trust is None or not any(p is not None for p in picks):
+        if not self.ranks or self.trust is None or not any(p is not None for p in picks):
             return None
         self._ensure_qhead(o)
-        V = self._dvocab if self._qhead else int(self.lm.shape[0])
+        V = self._dvocab if self._qhead else self.vocab
         race, coef = [None] * len(picks), [(1.0, 0.0, 0.0)] * len(picks)
         for j, p in enumerate(picks):
             width = getattr(p, "_V", 0)                      # of the target's noise rows: 0 before its first draw
@@ -689,6 +698,25 @@ class SharedKvHead(RankedDrafts, DraftHeadIface):
         at_buf.copy_(o.as_long([p + j for p in poss_live for j in range(n)], None))
         return gf.run()
 
+    def _run_traced(self, o, sts, anchors, views, poss, n: int):
+        """the pass of a traced table, compiled per (sessions, rows, key buffer sizes): it reads whole buffers, so no shape follows the context"""
+        N, K = len(sts), len(self.layers)
+        bufs = [v[1] for lane in views for v in lane]
+
+        def body(anc, last_h, pos, *bufs):
+            at = (pos[:, None] + o.arange(0, n, self.dev)).reshape(N * n)
+            cs = None
+            if self.P > 0:
+                ang = o.cast(at, "float32")[:, None] * o.rope_inv(self.P, self.rope_base)
+                cs = (o.cos(ang), o.sin(ang))
+            keys = [[("view", b, None, 0, b.shape[0], None, pos[j] - 1) for b in bufs[j * K:(j + 1) * K]] for j in range(N)]
+            return self._tail_conf(o, self._block_states_impl(o, anc, last_h, keys, at, N, n, cs), anc, N, n)
+
+        run = self.compiled((N, n, *(int(b.shape[0]) for b in bufs)), body)
+        got = run(o.as_long(anchors, self.dev), o.concat([st.h[-1:] for st in sts]), o.as_long(poss, self.dev), *bufs)
+        o.eval(*got)
+        return got
+
     def draft_conf_many(self, sts, anchors, poss, depth: int):
         """(tokens, probabilities) per session from one block pass; a session out of step drafts nothing"""
         o = get_ops(self.OPS)
@@ -707,14 +735,21 @@ class SharedKvHead(RankedDrafts, DraftHeadIface):
             anc_live = [int(anchors[j]) for j in live]
             views_live = [keys[j] for j in live]
             poss_live = [int(poss[j]) for j in live]
+            got = None
+            if self.compile_on and all(v[2] is None for lane in views_live for v in lane):      # keys held as stored rows, not codes
+                try:
+                    got = self._run_traced(o, sts_live, anc_live, views_live, poss_live, n)
+                except Exception:  # noqa: BLE001  (an embedding or a head that reads rows on the host cannot be traced: eager drafting)
+                    self.compile_on = False
             tbl_cap = 0
-            if self.P > 0:
+            if got is None and self.P > 0:
                 need = max(p + n for p in poss_live)
                 tbl = self._ensure_rope(o, self.dev, self.P, need)
                 tbl_cap = int(tbl[0].shape[0])
             rank = self._rank_inputs(o, [picks[j] for j in live], n)
             can_graph = (
-                self._graph_ok()
+                got is None
+                and self._graph_ok()
                 and "_layer" not in self.__dict__
                 and all(self._mla_splitk_ok(i, views_live[j][i][1], views_live[j][i][2])
                         for j in range(len(live)) for i in range(len(self.layers)))
@@ -726,16 +761,13 @@ class SharedKvHead(RankedDrafts, DraftHeadIface):
                     got = self._run_captured(o, sts_live, anc_live, views_live, poss_live, n, h_dtype, tbl_cap, rank)
                 else:
                     can_graph = False
-            if not can_graph:
+            if got is None and not can_graph:
                 N = len(live)
                 anc_t = o.as_long(anc_live, self.dev)
                 h = self.block_states(sts_live, anc_live, views_live, poss_live, n_rows=n)
                 got = self._tail_conf(o, h, anc_t, N, n, None if rank is None else self._rank_tensors(o, rank))
             out_t, conf_t = got[0], got[1]
-            if self.OPS == "torch":
-                out, conf = o.host(out_t).tolist(), o.host(conf_t).tolist()
-            else:
-                out, conf = o.to_numpy(out_t).tolist(), o.to_numpy(conf_t).tolist()
+            out, conf = o.host(out_t).tolist(), o.host(conf_t).tolist()
             if rank is not None:
                 self._note_shown(len(sts), [j for j, x in zip(live, rank[0]) if x is not None], live, out, *(o.host(x) for x in got[2:]))
         for i, j in enumerate(live):

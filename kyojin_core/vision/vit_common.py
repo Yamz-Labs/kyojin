@@ -10,10 +10,11 @@ from __future__ import annotations
 
 import json
 import os
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
-from kyojin_core.vision.base import VisionError, VisionOut, image_token_id, pack_config, vision_config
+from kyojin_core.vision.base import VisionError, VisionOut, drive, image_token_id, pack_config, vision_config
 from kyojin_core.vision.vit_config import VitConfig
 from kyojin_core.vision.vit_math import src_coords
 from kyojin_core.weights import mxfp8, nvfp4
@@ -337,8 +338,12 @@ def decode_dense_np(idx: dict, name: str, dtype: str = "f32") -> np.ndarray:
     raise VisionError(f"vision tensor {info.name}: dense dtype {info.fmt}")
 
 
-def load_rope2d_window_weights_np(idx: dict, c: dict) -> dict:
-    """Load and shape-check all rope2d-window tower weights as host numpy arrays (BF16 uint16 mats, F32 vecs)."""
+DECODE_THREADS = 4                  # the matrices of one layer are decoded side by side (numpy frees the GIL)
+
+
+def rope2d_window_weight_steps(idx: dict, c: dict):
+    """load_rope2d_window_weights_np as a generator: a yield after each transformer layer, the host arrays returned. Decoding quantized
+    weights takes seconds, and the engine thread decodes text between two yields."""
     P = "vision_tower."
     g = lambda k: decode_weight_bf16_np(idx, k)
     v = lambda k: decode_dense_np(idx, k, "f32")
@@ -347,21 +352,19 @@ def load_rope2d_window_weights_np(idx: dict, c: dict) -> dict:
         pos=decode_dense_np(idx, P + "patch_embedder.position_embedding_table.weight", "bf16"),
         ln_pre=(v(P + "ln_pre.weight"), v(P + "ln_pre.bias")),
         ln_post=(v(P + "ln_post.weight"), v(P + "ln_post.bias")),
-        layers=[
-            dict(n1w=v(f"{P}layers.{i}.norm1.weight"), n1b=v(f"{P}layers.{i}.norm1.bias"),
-                 n2w=v(f"{P}layers.{i}.norm2.weight"), n2b=v(f"{P}layers.{i}.norm2.bias"),
-                 qw=g(f"{P}layers.{i}.attn.q_proj.weight"), qb=v(f"{P}layers.{i}.attn.q_proj.bias"),
-                 kw=g(f"{P}layers.{i}.attn.k_proj.weight"), kb=v(f"{P}layers.{i}.attn.k_proj.bias"),
-                 vw=g(f"{P}layers.{i}.attn.v_proj.weight"), vb=v(f"{P}layers.{i}.attn.v_proj.bias"),
-                 pw=g(f"{P}layers.{i}.attn.proj.weight"), pb=v(f"{P}layers.{i}.attn.proj.bias"),
-                 f1w=g(f"{P}layers.{i}.mlp.fc1.weight"), f1b=v(f"{P}layers.{i}.mlp.fc1.bias"),
-                 f2w=g(f"{P}layers.{i}.mlp.fc2.weight"), f2b=v(f"{P}layers.{i}.mlp.fc2.bias"))
-            for i in range(c["n_layers"])
-        ],
-        fc1=g("vision_adapter.fc1.weight"),
-        fc2=g("vision_adapter.fc2.weight"),
-        proj=g("vision_projection.weight"),
+        layers=[],
     )
+    mats = (("qw", "attn.q_proj"), ("kw", "attn.k_proj"), ("vw", "attn.v_proj"), ("pw", "attn.proj"), ("f1w", "mlp.fc1"), ("f2w", "mlp.fc2"))
+    with ThreadPoolExecutor(min(DECODE_THREADS, os.cpu_count() or 1)) as pool:
+        for i in range(c["n_layers"]):
+            yield
+            pre = f"{P}layers.{i}."
+            lyr = dict(zip((k for k, _ in mats), pool.map(g, (pre + m + ".weight" for _, m in mats))))
+            lyr.update({k[:-1] + "b": v(pre + m + ".bias") for k, m in mats})
+            lyr.update(n1w=v(pre + "norm1.weight"), n1b=v(pre + "norm1.bias"), n2w=v(pre + "norm2.weight"), n2b=v(pre + "norm2.bias"))
+            hw["layers"].append(lyr)
+    yield
+    hw.update(fc1=g("vision_adapter.fc1.weight"), fc2=g("vision_adapter.fc2.weight"), proj=g("vision_projection.weight"))
     h, t, p, m = c["hidden"], c["temporal"], c["patch"], c["merge"]
     if hw["patch_w"].shape != (h, t * 3 * p * p):
         raise VisionError(f"vision patch embedding {hw['patch_w'].shape} != {(h, t * 3 * p * p)}")
@@ -374,3 +377,8 @@ def load_rope2d_window_weights_np(idx: dict, c: dict) -> dict:
     if hw["proj"].shape != (c["text_hidden"], c["proj_hidden"]):
         raise VisionError(f"vision projection {hw['proj'].shape} != {(c['text_hidden'], c['proj_hidden'])}")
     return hw
+
+
+def load_rope2d_window_weights_np(idx: dict, c: dict) -> dict:
+    """Load and shape-check all rope2d-window tower weights as host numpy arrays (BF16 uint16 mats, F32 vecs)."""
+    return drive(rope2d_window_weight_steps(idx, c))

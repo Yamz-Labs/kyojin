@@ -475,6 +475,10 @@
   [
    "engram.table.weight",
    "model.layers.{L}.engram_layer.multi_head_embedding.embedding.weight"
+  ],
+  [
+   "engram.table.weight",
+   "model.layers.{L}.engram_layer.multi_head_embedding.embedding.trellis"
   ]
  ],
  "ssd_rows": [
@@ -618,6 +622,66 @@
      "stack"
     ]
    ],
+   "dtype": "f32"
+  },
+  {
+   "name": "layers.{L}.engram.kv.weight",
+   "from": [
+    "model.layers.{L}.engram_layer.key_proj.weight",
+    "model.layers.{L}.engram_layer.value_proj.weight"
+   ],
+   "ops": [
+    [
+     "concat",
+     0
+    ]
+   ]
+  },
+  {
+   "name": "layers.{L}.engram.kv_b.weight",
+   "from": [
+    "model.layers.{L}.engram_layer.key_proj.bias",
+    "model.layers.{L}.engram_layer.value_proj.bias"
+   ],
+   "ops": [
+    [
+     "concat",
+     0
+    ],
+    [
+     "split_rows",
+     "hidden_size"
+    ]
+   ],
+   "dtype": "f32"
+  },
+  {
+   "name": "layers.{L}.engram.gate.weight",
+   "from": [
+    "model.layers.{L}.engram_layer.norm_query.weight",
+    "model.layers.{L}.engram_layer.norm_key.weight"
+   ],
+   "ops": [
+    [
+     "mul"
+    ]
+   ],
+   "dtype": "f32"
+  },
+  {
+   "name": "layers.{L}.engram.hc_scale.weight",
+   "from": [
+    "model.layers.{L}.engram_layer.branch_scales"
+   ],
+   "ops": [],
+   "dtype": "f32"
+  },
+  {
+   "name": "layers.{L}.engram.lookup_norm.weight",
+   "from": [
+    "model.layers.{L}.engram_layer.head_norm.weight"
+   ],
+   "ops": [],
    "dtype": "f32"
   }
  ],

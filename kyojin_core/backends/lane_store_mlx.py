@@ -17,6 +17,11 @@ from kyojin_core.spec.sampler import pick_window
 from kyojin_core.spec.state_iface import head_pick
 
 
+def resumes_cold(ln) -> bool:
+    """the lane's drafter goes on after plain rounds without the rows it missed (spec/graph_spec.resume): no rewind point, no replay"""
+    return bool(getattr(ln.dr, "resumes_cold", False))
+
+
 def _ahead(lanes: list, toks: list) -> None:
     """the token each lane's state takes in the step just launched (MlxLaneStore.flush)"""
     for ln, t in zip(lanes, toks):
@@ -156,8 +161,8 @@ class MlxLaneStore(LaneStore):
         tight = w._tight_ram()
         d_max = w.depth if copies else spec_lane_depth(K, w.depth, max_lanes=47, tight_ram=tight)
         pre = wave_precheck(K, tight, any(getattr(ln, "dr_gap0", None) is not None for ln in dec), False, copies, w.depth)
-        if pre == "resync":                                  # the rows a draft round would replay first
-            rows = sum(len(ln.fed) - ln.dr_gap0 for ln in dec if ln.dr_gap0 is not None)
+        if pre == "resync":                                  # the rows a draft round would read again first
+            rows = sum(1 if resumes_cold(ln) else len(ln.fed) - ln.dr_gap0 for ln in dec if ln.dr_gap0 is not None)
         if pre == "plain":
             gap = any(getattr(ln, "dr_gap0", None) is not None for ln in dec)
             self._why = "resync_wait" if in_flight and gap else "copy_in_flight" if in_flight and copies else "lane_cap"
@@ -185,7 +190,7 @@ class MlxLaneStore(LaneStore):
             t_r = now()
             if not self.resync(dec):
                 return False                                 # a lane's state could not be rebuilt: it ended, the round is over
-            if gate is not None:
+            if gate is not None and not all(resumes_cold(ln) for ln in dec):
                 gate.replayed(1e3 * (now() - t_r), rows)
         for ln in dec:
             _lane_spec(ln.st)
@@ -264,10 +269,15 @@ class MlxLaneStore(LaneStore):
         """a plain round of a lane with a drafter: its taps stop here (a tap drafter cannot skip positions, a DSA / MLA state rewinds only from a snapshot).
         A long stretch moves that rewind point forward; the drafter is then re-primed from the taps of the replay (ln.dr_cold)"""
         w = self.host
+        if resumes_cold(ln):                                 # nothing to rewind to
+            ln.dr_gap0 = len(ln.fed) if ln.dr_gap0 is None else ln.dr_gap0
+            return
         pipe, nxt = w._pipe, ln.dr_next
         act = gap_decision(bool(getattr(ln.dr, "needs_taps", False)), ln.dr_gap0, len(ln.fed),
                            pipe is not None and any(ln is p for p in pipe[0]), ln.nxt is not None,
-                           ln.tt is not None or int(getattr(ln.dr, "hb", 0) or 0) == len(ln.fed),      # or a head restarted right here (cold_resume): no row is missing yet
+                           # or a head restarted right here (cold_resume: hb; cold_start: its empty context): no row is missing yet
+                           ln.tt is not None or int(getattr(ln.dr, "hb", 0) or 0) == len(ln.fed)
+                           or int(getattr(getattr(ln.dr, "state", None), "n_ctx", -1)) == len(ln.fed),
                            None if nxt is None else nxt[0], w.win)
         if act == "drop":
             self.gap_drop(ln)
@@ -301,6 +311,12 @@ class MlxLaneStore(LaneStore):
         from kyojin_core.spec.lane_rounds import _lane_spec
         w, todo = self.host, []
         for ln in dec:
+            if ln.dr_gap0 is not None and resumes_cold(ln):  # its next round verifies the pending token alone: the tap row of it anchors the head
+                _lane_spec(ln.st)
+                ln.dr.reset(model_ids(ln.s, self._keys(ln)))
+                ln.tt = None
+                ln.gap_clear()
+                continue
             act = resync_decision(ln.dr is not None, ln.dr_gap0, len(ln.fed), ln.dr_snap is not None)
             if act == "drop":
                 self.gap_drop(ln)
@@ -472,7 +488,7 @@ class MlxLaneStore(LaneStore):
             smp = ds or None                                 # None: greedy wave (argmax) or host-picked lanes
             lk = {} if smp is None else {"sample": smp}      # a greedy wave calls the step / launch exactly as before
             cp_ready = lambda: w.spec and any(ln.cp is not None for ln in dec) and any(w._cp_ready(ln) for ln in dec)   # no step past the one in flight once a copy is ready (engine/lone.LoneRun._plain copy_stop)
-            roll = w.spec and any(ln.dr is not None and roll_due(ln.dr_gap0, ln.dr_next and ln.dr_next[0], len(ln.fed), w.win) for ln in dec)   # its snapshot needs a settled state
+            roll = w.spec and any(ln.dr is not None and not resumes_cold(ln) and roll_due(ln.dr_gap0, ln.dr_next and ln.dr_next[0], len(ln.fed), w.win) for ln in dec)   # its snapshot needs a settled state
             can_ahead, deeper = pipeline_plan(len(dec), ds is not False and not roll and not w._mix_waits(), hasattr(w.BD, "batch_launch"), min(min(ln.s.max_new - ln.s.n_gen for ln in dec), run), cp_ready)      # prefilling lanes do not forbid it: every prefill forward resolves the pipe first (_flush_pipe)
             feed_ln = lambda ln: ln.fed.append(ln.nxt)
             if pipe is not None:

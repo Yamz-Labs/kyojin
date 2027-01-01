@@ -60,5 +60,12 @@ def test_cost_model_seed_rules():
 def test_a_one_off_first_pass_does_not_reprice_the_seeds():
     c = CostModel()
     c.seed({1: 0.1, 2: 0.2, 4: 0.4})
-    c.obs_verify(4, 40000.0)                                           # 100 x the seed (a kernel built at its first use): bounded at 3 x,
-    assert c.v == pytest.approx({1: 300.0, 2: 600.0, 4: 1200.0})       # the other seeds follow x 3 at most (was x 100)
+    c.obs_verify(4, 40000.0)                                           # 100 x the seed (a kernel built at its first use): believed by nobody yet
+    assert c.v == pytest.approx({1: 100.0, 2: 200.0, 4: 400.0})
+    c.obs_verify(4, 420.0)                                             # the next pass prices the row, and the seeds follow it
+    assert c.v == pytest.approx({1: 105.0, 2: 210.0, 4: 420.0})
+    c = CostModel()
+    c.seed({1: 0.1, 2: 0.2, 4: 0.4})
+    c.obs_verify(4, 800.0)                                             # really twice as slow: the second pass says so again
+    c.obs_verify(4, 800.0)
+    assert c.v == pytest.approx({1: 200.0, 2: 400.0, 4: 800.0})

@@ -130,14 +130,16 @@ class NgramEngramBlocks:
         if ht is None or len(ht) != NR or len(states) * rows != NR or not callable(getattr(table, "rows_np", None)):
             return None
         tok = np.asarray(ht, dtype=np.int64).reshape(-1)
+        on_device = getattr(table, "device_rows", False)           # a table decoded by array ops: its rows never come back to the host
         blocks, valid = [], []
         for r, st in enumerate(states):
             ids, v = engram_compute_ids(tok[r * rows:(r + 1) * rows], st, ngram=ngram, heads=heads, mult=mult, primes=primes, offs=offs,
                               token_map=token_map, pad_id=pad_id)
             tap_history(st, rows, ngram, self.engram_ops.device_of(x))
-            blocks.append(table.rows_np(ids))                                    # float32 [rows, n_cols, head_dim]
+            blocks.append(table.rows(ids) if on_device else table.rows_np(ids))  # float32 [rows, n_cols, head_dim]
             valid.append(v)
-        block, vm = self._engram_upload(np.concatenate(blocks, axis=0), np.concatenate(valid), x)
+        join = self.engram_ops.concat if on_device else np.concatenate
+        block, vm = self._engram_upload(join(blocks, 0), np.concatenate(valid), x)
         return self._engram_tail(x, block, vm, self._engram_weights(states[0], x, (lookup_norm, kv, kv_b, gate, hc_scale, pre_gamma)), eps)
 
     def _engram_tail(self, x, rows, valid, weights, eps):

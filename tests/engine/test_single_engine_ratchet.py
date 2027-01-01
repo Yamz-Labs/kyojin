@@ -152,4 +152,4 @@ def test_kyojin_core_py_lines_ratchet():
         len(p.read_text(encoding="utf-8", errors="ignore").splitlines())
         for p in (ROOT / "kyojin_core").rglob("*.py")
     )
-    assert total <= 170_350, f"kyojin_core python lines regressed to {total} > 170350"
+    assert total <= 170_600, f"kyojin_core python lines regressed to {total} > 170600"

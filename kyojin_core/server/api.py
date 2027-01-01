@@ -41,6 +41,9 @@ class PromptTooLong(MemoryBudgetExceeded):
     """The prompt cannot fit the memory budget: HTTP 413, the server stays up."""
 
 
+CONSTRAINT_ERROR = "output constraint failed"   # the start of Sampling.fault and of that reply's error (server/structured; server/http: HTTP 400)
+
+
 @dataclass
 class Sampling:
     temperature: float = 0.0
@@ -56,6 +59,7 @@ class Sampling:
     base: int = field(default=0, compare=False, repr=False)      # len(seen) before the first generated token (the seeded prompt tail)
     seen: list = field(default_factory=list, compare=False, repr=False)   # the tokens this request generated (its picker appends) behind the prompt tail seeded by Engine.submit (penalties only)
     constraint: object | None = field(default=None, compare=False, repr=False)   # structured.Grammar of a response_format request (None = free text)
+    fault: str | None = field(default=None, compare=False, repr=False)   # why this request's picker gave NO_TOKEN (Session.push: the reply's error)
 
     @property
     def penalized(self) -> bool:

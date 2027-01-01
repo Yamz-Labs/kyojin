@@ -53,6 +53,17 @@ def test_an_unknown_level_is_still_refused():
     assert fit_request(fams()["muse"], body) is body
 
 
+@pytest.mark.parametrize("spelled,name", [("High", "high"), (" low ", "low"), ("MEDIUM", "medium"), ("None", "none")])
+def test_a_level_name_is_read_whatever_its_case(spelled, name):
+    """check_request lets these through and /v1/messages lowers them: the other routes gave a 400, or a different prompt"""
+    for family in fams().values():
+        app = app_of(family)
+        want = app.render({"messages": U, "reasoning_effort": name})
+        for body in ({"reasoning_effort": spelled}, {"reasoning": {"effort": spelled}}, {"chat_template_kwargs": {"reasoning_effort": spelled}}):
+            r = app.render({"messages": U, **body})
+            assert (r.prompt, r.opts) == (want.prompt, want.opts), body
+
+
 OFF = [{"thinking": False}, {"thinking": {"type": "disabled"}}, {"enable_thinking": False}, {"reasoning": {"enabled": False}},
        {"reasoning": {"effort": "none"}}, {"reasoning_effort": "none"}, {"chat_template_kwargs": {"thinking": False}}]
 

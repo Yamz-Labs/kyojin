@@ -46,3 +46,27 @@ def test_a_replay_of_any_length_leaves_the_drafter_at_its_anchor(monkeypatch, ga
               engine=NS(stats={"batch_spec_resynced": 0}), _fail=fail)
     assert LSM.MlxLaneStore(host).resync([ln])
     assert dr.pending() == n and dr.propose(3) == [n + 1, n + 2, n + 3]
+
+
+def test_a_head_that_needs_no_past_rows_goes_on_without_a_replay(monkeypatch):
+    """`resumes_cold` (a head over the target's own K / V): a plain stretch takes no snapshot, and the lane drafts again after one tap row"""
+    monkeypatch.setattr(lane_rounds, "_lane_spec", lambda st: None)
+    fed, dr = list(range(G0)), ContextDrafter(Head())
+    dr.resumes_cold = True
+    dr.reset(fed)
+    dr.feed(np.arange(G0), 0)
+    dr.push([G0])
+    ln = NS(s=NS(vl=None), dr=dr, dr_gap0=None, dr_snap=None, dr_next=None, fed=fed, nxt=G0, tt=object(), st=NS())     # a stepper that can neither snapshot nor rewind
+    ln.gap_clear = lambda: setattr(ln, "dr_gap0", None)
+    store = LSM.MlxLaneStore(NS(_pipe=(None, None), win=TAIL, BD=NS(), engine=NS(stats={"batch_spec_resynced": 0})))
+    for _ in range(3):                                       # plain rounds, one of them launched ahead
+        store.gap_open(ln)
+        ln.fed.append(ln.nxt)
+        ln.nxt += 1
+        dr.push([ln.nxt])
+    assert ln.dr is dr and ln.dr_gap0 == G0
+    assert store.resync([ln]) and ln.dr_gap0 is None and ln.tt is None
+    assert dr.propose(3) == []                               # the next round verifies the pending token alone
+    dr.feed(np.arange(1), len(ln.fed))
+    dr.push([ln.nxt + 1])
+    assert dr.propose(3) == [ln.nxt + 2, ln.nxt + 3, ln.nxt + 4]

@@ -27,6 +27,7 @@ from .formats import (
     F32_FMT,
     FLOAT_FORMATS,
     FP8_B128,
+    NGRAM_FMT,
     NP_DTYPE,
     fp8_b128_dense_bytes,
     Q8_0_FMT,
@@ -76,7 +77,7 @@ from .source import WeightSource, count_indexed, layout_of, open_weights
 
 _NOCACHE = True
 _F8_E4M3_LUT = F8_E4M3_TAB
-_ROWTABLE_FMTS = frozenset((*FLOAT_FORMATS, *RAW_FP8_FORMATS))
+_ROWTABLE_FMTS = frozenset((*FLOAT_FORMATS, *RAW_FP8_FORMATS, NGRAM_FMT))
 _ST_TAG = {fmt: tag for tag, (fmt, _sz) in _ST_DTYPES.items()}
 
 
@@ -340,8 +341,13 @@ class NpRowTable(_RowTableBase):
     _is_row_table = True
     kit = None                                    # ArrayKit: set by kit.bound(...), needed by the device-array methods
 
+    @property
+    def device_rows(self) -> bool:
+        """rows() decodes on the device: a batched read joins them there instead of bringing each back through rows_np"""
+        return self.fmt == NGRAM_FMT
+
     def rows(self, ids):
-        return self.kit.o.put(self.rows_np(ids))
+        return self.ngram_rows(ids) if self.device_rows else self.kit.o.put(self.rows_np(ids))
 
     def __init__(self, tensor, pool=None, pre_pool=None):
         super().__init__(tensor, pre_pool=pre_pool)
@@ -350,6 +356,8 @@ class NpRowTable(_RowTableBase):
 
     def rows_np(self, ids) -> np.ndarray:
         """rows of `ids` as float32 [*ids.shape, dim]"""
+        if self.device_rows:
+            return self.kit.o.host(self.ngram_rows(ids))
         idx = np.asarray(ids, dtype=np.int64)
         flat = idx.reshape(-1)
         if flat.size == 0:

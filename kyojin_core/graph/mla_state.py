@@ -213,6 +213,13 @@ class MlaKV:
             return self.gn
         return 0 if self.lat is None else self.lat.shape[0]
 
+    @property
+    def kv(self):
+        """the key rows' buffer [>= n, R + P], None before the first row; a copy or a restored state has none yet: its live rows"""
+        if self.lat is None or self._kv_buf is not None:
+            return None if self.lat is None else self._kv_buf
+        return self.ops.concat([self.lat, self.ops.cast(self.kpe, self.lat.dtype)], -1)
+
     def start(self, pos):
         return self.n
 
@@ -645,6 +652,14 @@ def store_decode(o, kind: str, q_nope, q_pe, allow, pos, window, sinks, scale, s
     if live:
         state["n"] = end
     return o.decode_kernel(kind, o.absorb_q(q_nope), q_pe, state, pa, allow, sinks, scale, window)
+
+
+def key_rows(state):
+    """the buffer of latent + roped key rows [rows, R + P] of any MLA store, row = position (kv/mla_q8 codes where the store holds `ks`); None: it holds none, or
+    a slid one, whose first row is no longer position 0"""
+    if not isinstance(state, dict):
+        return getattr(state, "kv", None)
+    return None if state.get("_base") else state.get("kv", state.get("k"))
 
 
 def rewind_mla(state, snap, keep):

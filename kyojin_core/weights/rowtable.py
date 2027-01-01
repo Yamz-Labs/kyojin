@@ -76,13 +76,13 @@ def native_threads() -> int:
     return 64 if sys.platform == "darwin" else 128
 
 
-NATIVE_MIN_WIDTH = 64       # narrowest part (bytes per row) the C reader takes; narrower parts stay on the map (0 = all)
+NATIVE_MIN_WIDTH = 32       # narrowest part (bytes per row) the C reader takes; narrower parts stay on the map (0 = all)
 HOT_SAMPLE = 512            # evenly spaced rows of a request probed for page-cache residency (0 = never)
 HOT_PCT = 98                # percent of the probed rows that must be resident for the request to skip the C reader
 # One-copy invariant: SSD row tables are read-only weights that are never loaded into MLX. On macOS plain preads / memmap faults keep every touched
 # 16 KiB page of the 190 GiB Engram tables in the unified buffer cache (36-38 GiB at DS4.1 32K, a second resident copy that drove the host into the
-# leakguard). F_NOCACHE bypasses the cache; wide parts always take the native pread path (never the map). Narrow parts (8-byte scales, <= ~6 GiB
-# packed tables) keep the map for decode/prefill speed; their page cache is bounded by the table size and does not grow with prompt length.
+# leakguard). F_NOCACHE bypasses the cache; parts of NATIVE_MIN_WIDTH bytes or more always take the native pread path (never the map). Narrower
+# parts (8-byte scales) keep the map for decode/prefill speed; their page cache is bounded by the table size and does not grow with prompt length.
 NOCACHE = sys.platform == "darwin" and hasattr(fcntl, "F_NOCACHE")
 
 # Bounded app-level hot-row cache for wide parts read through the F_NOCACHE fd (one resident copy, never the OS page cache): a repeated prefill

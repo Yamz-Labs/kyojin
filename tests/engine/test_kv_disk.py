@@ -894,7 +894,14 @@ def test_a_head_that_refuses_only_costs_speculation(tmp_path):
         return h
     pool = types.SimpleNamespace(sess={0: {"ex": _Ex(_served_states(2, n=0))}}, dev=None, decoder=lambda sid: None, spec_head=(bad, None))
     assert K.pool_restore(d, pool, 0, ids[:n] + [1], 0, log=logs.append) == n       # the trunk is restored
-    assert "dr" not in pool.sess[0] and d.stats["drafter_lost"] == 1 and any("decodes without speculation" in m for m in logs)
+    assert "dr" not in pool.sess[0] and d.stats["drafter_lost"] == 1
+    # the line names the tier it read and does not claim the request runs plain: the engine may still start a fresh head
+    assert [m.split(":")[0] for m in logs if "draft head not restored" in m] == ["kv-disk"]
+    d.label, d.stats["drafter_lost"], logs[:] = "kv-park", 0, []                   # the host-RAM tier restores through the same hook
+    pool.sess[0] = {"ex": _Ex(_served_states(2, n=0))}
+    assert K.pool_restore(d, pool, 0, ids[:n] + [1], 0, log=logs.append) == n
+    line = next(m for m in logs if "draft head not restored" in m)
+    assert line.startswith("kv-park: ") and "decodes without speculation" not in line
 
 
 def test_static_head_store_round_trip():
@@ -1285,3 +1292,18 @@ def test_a_host_copy_reaching_little_past_a_held_session_is_not_restored():
     eng = SimpleNamespace(park=park, disk=None, prefix_disk_ok=lambda: True, prefix_starts=lambda ln, ids: [("take", lambda: held)],
                           prefix_deeper=lambda *a, **k: deeper.append(1) or (2, 8256), prefix_checked=lambda ln, hit: hit)
     assert lane_ops.reuse_prefix(eng, None, ids) == held and not deeper
+
+
+def test_a_half_read_stepper_state_is_not_written():
+    """a CED half read cannot be restored as a whole state, and a file keeps no half-read mark: mlx_dump declines it, save_checkpoint skips it"""
+    from kyojin_core.engine import kv_disk_adapters as A
+    state = {"0": ("dict", {})}
+    assert A.mlx_dump((state, 9, (), None, 4), "tail") == (None, None)
+    assert A.mlx_dump((state, 9, (), None), "tail") == ({"state": {"0": ["dict", {}]}, "n": 9}, "tail")
+
+    class Disk:
+        stats = {"errors": 0}
+        has = staticmethod(lambda ids, n: False)
+        save = staticmethod(lambda *a, **k: pytest.fail("a half read state was written"))
+
+    assert A.save_checkpoint(Disk(), [1, 2], 2, lambda: A.mlx_dump((state, 2, (), None, 1))) is False and Disk.stats["errors"] == 0

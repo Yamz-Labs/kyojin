@@ -155,7 +155,7 @@ class Session:
         if self.n_gen >= self.max_new:
             return "length"
         if not is_token(tok):                                          # graph/token_guard: a non-finite row ends its reply, the others go on
-            self.error = NON_FINITE_ERROR
+            self.error = getattr(self.sampling, "fault", None) or NON_FINITE_ERROR      # or the request's own picker failed
             return "error"
         if tok in self.stop_ids or tok in bad_ids:
             return "stop"

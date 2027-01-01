@@ -77,6 +77,22 @@ def test_the_other_routes_render_two_system_messages_too(route):
     assert "A\n\nB" in app.render(body).prompt
 
 
+@pytest.mark.parametrize("at", ["after the result", "between the call and its result"])
+def test_a_late_developer_message_gives_the_responses_route_the_chat_routes_prompt(at):
+    """as a user message of its own it became the last query of the history, and split a call from its result"""
+    app = strict()
+    call = {"type": "function_call", "call_id": "1", "name": "f", "arguments": "{}"}
+    result = {"type": "function_call_output", "call_id": "1", "output": "r"}
+    asked = M("assistant", "", tool_calls=[{"id": "1", "type": "function", "function": {"name": "f", "arguments": "{}"}}])
+    answer, note = M("tool", "r", tool_call_id="1"), M("developer", "B")
+    late = at == "after the result"
+    items = [M("user", "q"), call, *([result, note] if late else [note, result])]
+    chat = [M("user", "q"), asked, *([answer, note] if late else [note, answer])]
+    body = responses_routes.Request({"input": items}, app).chat
+    prompt = app.render(body).prompt
+    assert prompt == app.render({"messages": chat}).prompt and R in prompt
+
+
 def test_ernie_takes_a_developer_message_as_a_system_one():
     from kyojin_core.chat.ernie import ErnieFamily
     fam = ErnieFamily()

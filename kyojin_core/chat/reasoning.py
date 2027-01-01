@@ -64,16 +64,17 @@ def fit_effort(family, level: str) -> str | None:
 
 
 def fit_request(family, body: dict) -> dict:
-    """the request with an effort level the family does not render replaced by the nearest one it does. Anything that is not a level name
-    (a number, a family's own word, a typo) is left for the family to judge."""
+    """the request with an effort level the family does not render replaced by the nearest one it does. A level name (or "none") in capitals or
+    with spaces around it is read as the name. Anything else (a number, a family's own word, a typo) is left for the family to judge."""
     ctk = body.get("chat_template_kwargs")
     ctk = ctk if isinstance(ctk, dict) else {}
     r = body.get("reasoning")
     r = r if isinstance(r, dict) else {}
     level = next((v for v in (ctk.get("reasoning_effort"), body.get("reasoning_effort"), r.get("effort")) if v is not None), None)
-    if level not in LEVELS:
+    name = level.strip().lower() if isinstance(level, str) else None
+    if name != "none" and name not in LEVELS:
         return body
-    fitted = fit_effort(family, level)
+    fitted = name if name == "none" else fit_effort(family, name)
     if fitted is None or fitted == level:
         return body
     out = {**body, "reasoning_effort": fitted}
