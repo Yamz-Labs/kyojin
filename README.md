@@ -136,7 +136,7 @@ To Kyojin (巨人, *giant* in Japanese), a model is a set of blocks. A new model
 
 ## What's next
 
-The foundation took us a bit more than a month. Now that it is there, updates should come much faster:
+Now that the shared foundation is in place, updates should come much faster:
 
 - **More speed**, block by block, on all three machines. Hy4.1 Flash is high on that list.
 - **Smoother agents**, especially when several work at once.
