@@ -116,7 +116,9 @@ def read_params(base: str) -> dict:
     if not is_hf_hybrid(cfg):
         raise ValueError("config.json: not a Mistral 5 hybrid")
     p = from_hf(cfg)
-    mtp = mtp_section(_tensor_names(base), p["dsa"])
+    from .names import load_table
+    tab = load_table(p["model_type"])
+    mtp = mtp_section([tab.map("hf", n) or n for n in _tensor_names(base)], p["dsa"])      # the layer in either spelling: `mtp.layers.0.*` or Mistral's `mtp_layers.0.*`
     if mtp:
         p.update(mtp=mtp, num_nextn_predict_layers=mtp["n_layers"])
     return p

@@ -243,6 +243,50 @@ def test_sidecar_mtp_shard_is_found_and_built(tmp_path):
     assert repr(build_mtp(raw, ws.names()).nodes) == repr(g.nodes)
 
 
+MTP_HF = {"mtp_linear.weight": "mtp.fc.weight", "mtp_norm_e.weight": "mtp.pre_fc_norm_embedding.weight", "mtp_norm_h.weight": "mtp.pre_fc_norm_hidden.weight",
+          "mtp_norm.weight": "mtp.norm.weight"}
+
+
+def mtp_hf_name(native: str) -> str:
+    """the HF spelling of one tensor of the Mistral-native MTP layer"""
+    if native in MTP_HF:
+        return MTP_HF[native]
+    tail = native[len("mtp_layers.0."):]
+    if tail.startswith("attention.indexer."):
+        tail = "mixer.indexer_" + tail[len("attention.indexer."):]
+    elif tail.startswith("attention.w"):
+        tail = "mixer." + tail[len("attention.w")] + "_proj.weight"
+    elif tail.startswith("shared_experts."):
+        tail = "ffn.shared_" + tail[len("shared_experts."):]
+    elif tail not in ("attention_norm.weight", "ffn_norm.weight"):
+        tail = "ffn." + tail
+    return "mtp.layers.0." + tail
+
+
+def test_mtp_layer_in_the_hf_spelling_drafts_the_same(tmp_path):
+    """a pack that stores the layer as `mtp.layers.0.*` (an EXL3 conversion) binds it like the Mistral-native names: same layer graph, same drafts"""
+    torch = pytest.importorskip("torch")
+    from safetensors.torch import load_file, save_file
+    from kyojin_core.graph.exec import Executor
+    from kyojin_core.server.graph_engine import load_pack
+    from kyojin_core.spec.heads.mtp_gqa import auto_drafter
+    native, hf = _tiny(tmp_path)
+    want = MN.read_params(hf)["mtp"]
+    side = f"{hf}/model-mtp.safetensors"
+    T = load_file(side)
+    save_file({mtp_hf_name(k): v.clone() for k, v in T.items()}, side)
+    assert set(T) <= set(open_weights(hf, family="mistral_large5").names())
+    assert MN.read_params(hf)["mtp"] == want
+    ids = torch.tensor([3, 17, 42, 8, 8, 1, 29, 33])
+    h = torch.randn(len(ids), 64, generator=torch.Generator().manual_seed(2))
+    drafts = []
+    for pk in (load_pack(native, "cpu"), load_pack(hf, "cpu")):
+        d = auto_drafter(Executor(pk.graph, pk.backend, pk.weights, new_state=pk.new_state), depth=3)
+        assert d is not None and d.name == "mtp"
+        drafts.append(d.head.rows(d.ex, ids, h, 0))
+    assert torch.equal(drafts[0], drafts[1])
+
+
 def test_without_the_sidecar_there_is_no_mtp(tmp_path):
     import os
     _, hf = _tiny(tmp_path)

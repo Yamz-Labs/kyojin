@@ -173,7 +173,7 @@ _b("moe.latent", "latent MoE: experts run in a down-projected latent space (shar
 _b("loop.core", "looped core layers (same weights run n times)", [], ["extras"], ["loop_control", "loop_extrapolate"], rocm="graph, " + _ST + " #6")
 
 # ---- speculation heads -------------------------------------------------------------------------------------------------
-_b("mtp.head", "multi-token-prediction layer(s) shipped with the model, used as drafter", ["mtp.{L}.*", "mtp.*", L + "mtp.*"], ["mtp_layers"], [])
+_b("mtp.head", "multi-token-prediction layer(s) shipped with the model, used as drafter", ["mtp.{L}.*", "mtp.*", "mtp_*", L + "mtp.*"], ["mtp_layers"], [])
 _b("draft.dspark", "draft head shipped with the model (Inkling DSpark)", ["draft*"], ["extras"], [], rocm="graph, " + _ST + " #11")
 
 # ---- vision ------------------------------------------------------------------------------------------------------------
