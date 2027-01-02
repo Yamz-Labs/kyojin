@@ -17,7 +17,15 @@ def ck_symbol(env, file, name, argtypes):
     """(entry point, "") of a composable-kernel library built outside the extension (path: `env`, else the cache), or (None, reason)"""
     so = Path(os.environ.get(env) or Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "kyojin" / "ck-fmha" / file)
     try:
-        f = getattr(ctypes.CDLL(str(so)), name)
+        try:
+            lib = ctypes.CDLL(str(so))
+        except OSError as e:
+            if "undefined symbol" not in str(e):
+                raise
+            from kyojin_core.ext import jit                 # the library names no runtime of its own, and torch 2.16 opens the one it ships without sharing the symbols
+            ctypes.CDLL(jit.load_hip_runtime()._name, mode=ctypes.RTLD_GLOBAL)
+            lib = ctypes.CDLL(str(so))
+        f = getattr(lib, name)
     except OSError as e:
         return None, f"{so} cannot be loaded ({e})"
     f.restype, f.argtypes = ctypes.c_float, argtypes
