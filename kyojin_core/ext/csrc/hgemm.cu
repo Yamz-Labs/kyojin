@@ -389,7 +389,7 @@ static bool try_launch(const at::Tensor& a, const at::Tensor& b, at::Tensor& c, 
         sol = tune(call, stream, [&](int reps){ return time_fn([&]{ def_run(); return true; }, stream, reps); },
                    [&]{ return c.equal(ref); }, cancelled ? &tune_cancelled : nullptr);
         ref = at::Tensor();
-        if (tune_cancelled || sol < 0)
+        if (tune_cancelled)   // not sol < 0: rocBLAS numbers its hipBLASLt solutions below zero
         {
             if (cancelled) *cancelled = true;
             return false;
