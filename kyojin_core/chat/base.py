@@ -404,19 +404,3 @@ def render_resume(family, body: dict) -> Rendered:
         raise ChatError("continue_final_message: this request does not end inside an open think block (thinking is off?)")
     r.prompt += prefix
     return r
-
-
-
-def think_token_ids(tokenizer, family) -> tuple | None:
-    """(open id, close id) of the family's think tags when the tokenizer holds each as one token, else None (flag spec_typical_phase)."""
-    ids = []
-    for t in think_tags(family):
-        try:
-            i = tokenizer.convert_tokens_to_ids(t)
-        except Exception:                                                            # noqa: BLE001
-            return None
-        if not isinstance(i, int) or i < 0 or i == getattr(tokenizer, "unk_token_id", None):
-            return None
-        ids.append(i)
-    return tuple(ids)
-

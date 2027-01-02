@@ -11,6 +11,7 @@ from kyojin_core import settings
 from kyojin_core.ext.mlx import flags as _flags
 import importlib
 import os
+import re
 import sys
 
 from kyojin_core._env import env_on
@@ -128,16 +129,30 @@ def _bind_dspark(c):
     return None if t is None else own_head(t, c["config"])
 
 
+def _unread_mtp(W, log):
+    """None, after one log line per weight source when it holds MTP tensors and no head took them: names or a layout no MTP builder knows"""
+    from kyojin_core.spec import drafter_error
+    d = getattr(W, "__dict__", {})
+    if not hasattr(W, "names") or d.get("_mtp_told") or drafter_error.get():
+        return None
+    d["_mtp_told"] = True
+    names = sorted(n for n in W.names() if re.match(r"(.*\.)?(mtp|nextn)[._]", n))
+    if names:
+        log(f"[kyojin] draft head not recognized: the pack has {len(names)} MTP tensors ({names[0]}, ...) but no MTP head binds them; decoding without it")
+    return None
+
+
 def _bind_mtp(c):
     if c["target"] is not None:
         from kyojin_core.spec.heads.pack_heads import mtp_layer_head
-        return mtp_layer_head(c["target"], c["config"], c["depth"])
+        h = mtp_layer_head(c["target"], c["config"], c["depth"])
+        return h if h is not None else _unread_mtp(c["target"].weights, c["log"])
     ex = c["ex"]
     if ex is None:
         return None                                   # the pool path has no executor: greedy_decoder binds the MTP head per session
     from kyojin_core.spec.heads.mtp_gqa import auto_drafter
     d = auto_drafter(ex, c["depth"])
-    return None if d is None else ((lambda: d), list(getattr(d, "tap_names", []) or []))
+    return _unread_mtp(getattr(ex, "w", None), c["log"]) if d is None else ((lambda: d), list(getattr(d, "tap_names", []) or []))
 
 
 def _bind_eagle(c):
