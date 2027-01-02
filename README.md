@@ -186,3 +186,9 @@ More hardware notes and trade-offs: [setup notes](docs/SETUP_NOTES.md) · [relea
 Kyojin is MIT. It builds on code and ideas from across the open-source local AI community: [NOTICE](NOTICE) lists third-party code file by file, and [CREDITS.md](CREDITS.md) names the projects, papers, testers and contributors behind it.
 
 Take a kernel, open a PR, or [report an issue](https://github.com/Yamz-Labs/kyojin/issues).
+
+## Build it with us
+
+Kyojin gets better when people try it on their own machines. Found something slow, broken or missing? Tell us, even if you don't have a fix. Got a faster kernel? Send it: every model that uses the same block gets faster too.
+
+New here? Pick a [help wanted](https://github.com/Yamz-Labs/kyojin/labels/help%20wanted) issue or say hi in [Discussions](https://github.com/Yamz-Labs/kyojin/discussions). Everyone who helps is credited.
